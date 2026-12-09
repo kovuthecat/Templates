@@ -3,8 +3,12 @@ import type { Register } from 'claude-code'
 
 import type { Bandeau, Fenetre } from '../types'
 import {
+  type Branches,
+  choisirPlanParDefaut,
   composerBandeau,
   decalageLocal,
+  estCopie,
+  lireBranches,
   lireEtatPlan,
   planDepuisPrompt,
   planEstOuvert,
@@ -39,6 +43,7 @@ type Etat = {
   script?: string | null
   cachePlan?: { plan: string; at: number; head?: string; vague?: string; sessions?: string }
   cacheDefaut?: { at: number; head?: string; plan?: string }
+  cacheBranches?: { at: number; head?: string; branches: Branches }
   dernierTexte?: string
   fenetres: Fenetre[]
   titreCle?: string
@@ -131,21 +136,37 @@ async function etatDuPlan(
   return etat
 }
 
-// A defaut de repere dans un prompt d'agent : le plus grand P<n> dont l'index n'a pas de ligne `Clos :`.
+// Branche courante et copies de plan (`plan/P<n>`) : une commande git, delai court ; echec = aucune branche
+// connue, donc le comportement d'avant les copies.
+async function lireBranchesGit($: any, s: Etat, maintenant: number, head: string | undefined): Promise<Branches> {
+  if (releveValide(s.cacheBranches, head, maintenant) && s.cacheBranches) return s.cacheBranches.branches
+  let branches: Branches = { plans: [] }
+  try {
+    const r = await $.process.run(['git', 'branch', '--format=%(HEAD)|%(refname:short)'], { cwd: await racine($), timeoutMs: DELAI_PROCESS_MS })
+    if (r.exitCode === 0) branches = lireBranches(String(r.stdout ?? ''))
+  } catch {
+    branches = { plans: [] }
+  }
+  s.cacheBranches = { at: maintenant, head, branches }
+  return branches
+}
+
+// A defaut de repere dans un prompt d'agent : `P<n>` sur une branche `plan/P<n>`, sinon le plus grand P<n>
+// ouvert (index sans ligne `Clos :`) qui n'a pas de copie.
 async function planParDefaut($: any, s: Etat, maintenant: number, head: string | undefined): Promise<string | undefined> {
   if (releveValide(s.cacheDefaut, head, maintenant)) return s.cacheDefaut?.plan
   let plan: string | undefined
   try {
+    const branches = await lireBranchesGit($, s, maintenant, head)
     const base = await racine($)
     const entrees = await $.fs.list(`${base}/plans`)
     const noms = (entrees as any[]).filter((x) => x.kind === 'dir').map((x) => String(x.name))
+    const ouverts: string[] = []
     for (const nom of plansParNumero(noms)) {
       const texte = await lireTexte($, `${base}/plans/${nom}/index.md`)
-      if (texte !== undefined && planEstOuvert(texte)) {
-        plan = nom
-        break
-      }
+      if (texte !== undefined && planEstOuvert(texte)) ouverts.push(nom)
     }
+    plan = choisirPlanParDefaut(branches, ouverts)
   } catch {
     plan = undefined
   }
@@ -186,16 +207,18 @@ async function rafraichirLigne($: any, s: Etat): Promise<void> {
     let plan: string | undefined
     let vague: string | undefined
     let sessions: string | undefined
+    let copie = false
     if (await trouverScript($, s)) {
       const head = await lireHead($)
       plan = s.plan ?? (await planParDefaut($, s, maintenant, head))
       if (plan) {
+        copie = estCopie(await lireBranchesGit($, s, maintenant, head), plan)
         const etat = await etatDuPlan($, s, plan, maintenant, head)
         vague = etat.vague
         sessions = etat.sessions ?? (plan === s.plan ? s.session : undefined)
       }
     }
-    const bandeau = composerBandeau({ plan, vague, sessions, fenetres: s.fenetres, maintenant, decalage: decalageLocal })
+    const bandeau = composerBandeau({ plan, copie, vague, sessions, fenetres: s.fenetres, maintenant, decalage: decalageLocal })
     const texte = texteBandeau(bandeau)
     if (texte !== (s.dernierTexte ?? '')) {
       s.dernierTexte = texte

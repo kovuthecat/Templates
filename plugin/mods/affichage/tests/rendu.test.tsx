@@ -26,6 +26,8 @@ function monde(
     scripts?: Record<string, string>
     // `git rev-parse HEAD` : une valeur fixe, ou une fonction (le test fait avancer HEAD) ; absent : pas de depot lisible.
     head?: string | (() => string)
+    // `git branch --format=%(HEAD)|%(refname:short)` : absent = git en echec (comportement d'avant les copies).
+    branches?: string
   } = {},
 ): Sorties {
   const s: Sorties = { status: [], commandes: [], panneaux: [] }
@@ -68,6 +70,9 @@ function monde(
       return head === undefined
         ? { value: { exitCode: 128, stdout: '', stderr: 'fatal', isStdoutTruncated: false, isStderrTruncated: false } }
         : { value: { exitCode: 0, stdout: `${head}\n`, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+    }
+    if (argv[0] === 'git' && argv[1] === 'branch' && opts.branches !== undefined) {
+      return { value: { exitCode: 0, stdout: opts.branches, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
     }
     if (argv[0] === 'node') {
       return { value: { exitCode: 0, stdout: opts.scripts?.[argv[2]] ?? '{}', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
@@ -116,6 +121,23 @@ describe('bandeau au-dessus du prompt', () => {
       expect(b.gras).toEqual(['5 h', '7 j'])
     })
   }
+
+  test('branche plan/P2 : bandeau sur P2 avec « copie »', async ($, on) => {
+    const scripts = {
+      P1: JSON.stringify({ action: 'lancer', vague: 2, sessions: [{ session: 'S3' }] }),
+      P2: JSON.stringify({ action: 'lancer', vague: 1, sessions: [{ session: 'S1' }] }),
+    }
+    monde(on, { fichiers: ['plugin/bin/prochaine-action.mjs'], scripts, branches: '*|plan/P2\n |main\n' })
+    await demarrer($)
+    expect((await bandeau($)).texte).toBe('P2 · copie · vague 1 · S1')
+  })
+
+  test('sur main, P2 ayant une copie : le bandeau reste sur P1, sans « copie »', async ($, on) => {
+    const scripts = { P1: JSON.stringify({ action: 'lancer', vague: 2, sessions: [{ session: 'S3' }] }) }
+    monde(on, { fichiers: ['plugin/bin/prochaine-action.mjs'], scripts, branches: ' |plan/P2\n*|main\n' })
+    await demarrer($)
+    expect((await bandeau($)).texte).toBe('P1 · vague 2 · S3')
+  })
 
   test("plus de ligne d'etat : le prefixe du plugin n'apparait plus", async ($, on) => {
     const s = monde(on, { rateLimits: [{ kind: 'five_hour', percentUsed: 21 }], contexte: 10 })
@@ -260,7 +282,8 @@ describe('panneaux retires', () => {
     await demarrer($)
     await attendre($)
     expect(s.panneaux).toEqual([])
-    // Seul `git rev-parse HEAD` est lance (le repere du rafraichissement) : ni status ni diff.
-    expect(s.commandes.filter((c) => c[0] === 'git' && c[1] !== 'rev-parse')).toEqual([])
+    // Seuls `git rev-parse HEAD` (le repere du rafraichissement) et `git branch` (plan de la branche) sont
+    // lances : ni status ni diff.
+    expect(s.commandes.filter((c) => c[0] === 'git' && c[1] !== 'rev-parse' && c[1] !== 'branch')).toEqual([])
   })
 })

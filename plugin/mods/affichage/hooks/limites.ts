@@ -56,6 +56,7 @@ export function fenetresConnues(fenetres: readonly Fenetre[]): Fenetre[] {
 
 export type EntreeBandeau = {
   plan?: string
+  copie?: boolean
   vague?: string
   sessions?: string
   fenetres: readonly Fenetre[]
@@ -65,7 +66,7 @@ export type EntreeBandeau = {
 
 // Bandeau au-dessus du prompt : `P16 · vague 2 · S5` puis les fenetres ; segment absent = omis.
 export function composerBandeau(e: EntreeBandeau): Bandeau {
-  const plan = e.plan ? [e.plan, e.vague ? `vague ${e.vague}` : '', e.sessions ?? ''].filter(Boolean).join(' · ') : undefined
+  const plan = e.plan ? [e.plan, e.copie ? 'copie' : '', e.vague ? `vague ${e.vague}` : '', e.sessions ?? ''].filter(Boolean).join(' · ') : undefined
   const fenetres = fenetresConnues(e.fenetres)
     .map((f) => fenetreBandeau(f, e.maintenant, e.decalage))
     .filter((f): f is FenetreBandeau => f !== undefined)
@@ -98,6 +99,36 @@ export function plansParNumero(noms: readonly string[]): string[] {
     .filter((n) => /^P\d+$/.test(n))
     .sort((a, b) => Number(b.slice(1)) - Number(a.slice(1)))
 }
+
+// Sortie de `git branch --format=%(HEAD)|%(refname:short)` : branche courante et plans qui ont une copie
+// (branche `plan/P<n>`). Illisible : rien (comportement d'avant les copies).
+export type Branches = { courante?: string; plans: string[] }
+
+export function lireBranches(sortie: string | undefined): Branches {
+  const plans: string[] = []
+  let courante: string | undefined
+  for (const ligne of String(sortie ?? '').split('\n')) {
+    const m = /^([* ]?)\|(.+)$/.exec(ligne.replace(/\r$/, ''))
+    if (!m) continue
+    const nom = m[2].trim()
+    if (m[1] === '*') courante = nom
+    const plan = /^plan\/(P\d+)$/.exec(nom)?.[1]
+    if (plan) plans.push(plan)
+  }
+  return { ...(courante !== undefined ? { courante } : {}), plans }
+}
+
+// Plan du bandeau a defaut de repere dans le prompt : sur une branche `plan/P<n>`, `P<n>` ; sinon le plan
+// ouvert de plus haut numero qui n'a pas de copie. `ouverts` : du plus grand numero au plus petit.
+export function choisirPlanParDefaut(branches: Branches, ouverts: readonly string[]): string | undefined {
+  const surCopie = /^plan\/(P\d+)$/.exec(branches.courante ?? '')?.[1]
+  if (surCopie) return surCopie
+  return ouverts.find((p) => !branches.plans.includes(p))
+}
+
+// Le dossier est une copie quand sa branche est `plan/<plan>`.
+export const estCopie = (branches: Branches, plan: string | undefined): boolean =>
+  plan !== undefined && branches.courante === `plan/${plan}`
 
 // Sortie `prochaine-action.mjs P<n> --json` : vague (nombre) et sessions ({ session } ou chaine).
 export function lireEtatPlan(sortie: string): { vague?: string; sessions?: string } {

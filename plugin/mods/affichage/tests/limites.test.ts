@@ -1,8 +1,11 @@
 import { describe, expect, test } from 'claude-code/testing'
 import {
+  choisirPlanParDefaut,
   composerBandeau,
+  estCopie,
   fenetreBandeau,
   formaterReset,
+  lireBranches,
   lireEtatPlan,
   planDepuisPrompt,
   planEstOuvert,
@@ -113,6 +116,28 @@ describe('plan en cours', () => {
 
   test('plans classes par numero decroissant (P10 avant P9)', () => {
     expect(plansParNumero(['P9', 'P10', 'notes', 'P2', 'P16'])).toEqual(['P16', 'P10', 'P9', 'P2'])
+  })
+
+  // P22/S6/T11 : le choix passe par la fonction de choix, sur la sortie réelle de `git branch --format`.
+  test('branche plan/P2 : le bandeau suit P2, meme si P3 est ouvert, et porte « copie »', () => {
+    const b = lireBranches('*|plan/P2\n |main\n |plan/P3\n')
+    expect(b).toEqual({ courante: 'plan/P2', plans: ['P2', 'P3'] })
+    expect(choisirPlanParDefaut(b, ['P3', 'P2', 'P1'])).toBe('P2')
+    expect(estCopie(b, 'P2')).toBe(true)
+    expect(texteBandeau(composerBandeau({ plan: 'P2', copie: true, vague: '1', sessions: 'S1', fenetres: [], maintenant: MAINTENANT, decalage: PARIS }))).toBe('P2 · copie · vague 1 · S1')
+  })
+
+  test('main avec P2 en copie et P1 ouvert : P1, sans « copie »', () => {
+    const b = lireBranches(' |plan/P2\n*|main\n')
+    expect(choisirPlanParDefaut(b, ['P2', 'P1'])).toBe('P1')
+    expect(estCopie(b, 'P1')).toBe(false)
+    expect(texteBandeau(composerBandeau({ plan: 'P1', copie: false, fenetres: [], maintenant: MAINTENANT, decalage: PARIS }))).toBe('P1')
+  })
+
+  test('un seul plan, ou git illisible : comportement inchange (plus haut numero ouvert)', () => {
+    expect(choisirPlanParDefaut(lireBranches('*|main\n'), ['P4'])).toBe('P4')
+    expect(choisirPlanParDefaut(lireBranches(undefined), ['P4', 'P3'])).toBe('P4')
+    expect(choisirPlanParDefaut(lireBranches('*|main\n |plan/P4\n'), ['P4'])).toBeUndefined()
   })
 
   test('sortie de prochaine-action --json : vague et sessions', () => {
