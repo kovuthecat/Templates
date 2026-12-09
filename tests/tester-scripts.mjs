@@ -6277,6 +6277,49 @@ cas('P22/T8 dossier principal : commits entrants porteurs d\'une fusion (clôtur
   return null;
 });
 
+/** P2 en copie, clos sur origin/main par un push direct de la copie — clôture abrégée : le retrait ne juge que ce
+ * que porte `origin/main`. */
+function copieClose(prefixe) {
+  const d = deuxPlansEnCopie(prefixe);
+  const idx = join(d.copie, 'plans', 'P2', 'index.md');
+  writeFileSync(idx, readFileSync(idx, 'utf8').replace('Parallèle : oui', 'Parallèle : oui\nClos : 2026-12-09'));
+  git(d.copie, 'add', '--', 'plans/P2/index.md');
+  git(d.copie, 'commit', '-q', '-m', 'plan(P2): clos le 2026-12-09');
+  git(d.copie, 'push', '-q', 'origin', 'plan/P2:main', 'plan/P2:plan/P2');
+  return d;
+}
+
+cas('P22/T9 retrait des copies de plan : non clos → intacte, aucune ligne ; clos avec un fichier non suivi → conservée, fichier nommé (sortie 1), puis retirée (dossier, branches locale et distante, registre) ; hors ligne → rien retiré, une ligne, pas d\'erreur ; jamais depuis la copie', () => {
+  const n = deuxPlansEnCopie('workflow-p22s5-t9-nonclos-');
+  const r0 = paApp(n.cwd, 'P1');
+  if (r0.appliques.some((l) => l.startsWith('balayage'))) return `plan non clos : aucune ligne de balayage : ${JSON.stringify(r0.appliques)}`;
+  const rc0 = retirerCopies(n.cwd);
+  if (rc0.code !== 0 || /P2/.test(rc0.sortie)) return `--retirer-copies : P2 non clos jamais nommé ni retiré : ${rc0.sortie}`;
+  if (!existsSync(n.copie) || !brancheLocale(n.cwd, 'plan/P2') || !teteDistante(n.bare, 'plan/P2') || !lireRegistre(n.cwd).some((e) => e.plan === 'P2')) return 'plan non clos : copie, branches et registre intacts';
+  const f = copieClose('workflow-p22s5-t9-suivi-');
+  // Depuis la copie elle-même : jamais (sonde M7b).
+  const depuisCopie = retirerCopies(f.copie);
+  if (depuisCopie.code !== 0 || !existsSync(f.copie) || !brancheLocale(f.cwd, 'plan/P2')) return `depuis la copie : rien retiré attendu : ${depuisCopie.sortie}`;
+  writeFileSync(join(f.copie, 'brouillon.txt'), 'à garder\n');
+  const r1 = retirerCopies(f.cwd);
+  if (r1.code !== 1 || !/^P2 : copie .*-P2 conservée : fichiers non fusionnés \(brouillon\.txt\)$/m.test(r1.sortie)) return `copie conservée, fichier nommé, sortie 1 attendus : ${r1.code} ${r1.sortie}`;
+  if (!existsSync(join(f.copie, 'brouillon.txt')) || !brancheLocale(f.cwd, 'plan/P2') || !teteDistante(f.bare, 'plan/P2')) return 'copie conservée : dossier, fichier et branches intacts';
+  rmSync(join(f.copie, 'brouillon.txt'));
+  const r2 = retirerCopies(f.cwd);
+  if (r2.code !== 0) return `sortie 0 attendue une fois la copie retirée : ${r2.sortie}`;
+  for (const m of [/^P2 : copie .*-P2 retirée$/m, /^P2 : branche plan\/P2 supprimée$/m, /^P2 : branche distante origin\/plan\/P2 supprimée$/m, /^P2 : entrée retirée de \.claude\/plan-en-cours\.json$/m]) {
+    if (!m.test(r2.sortie)) return `sortie sans ${m} : ${r2.sortie}`;
+  }
+  if (existsSync(f.copie) || gitSortie(f.cwd, 'branch', '--list', 'plan/*') !== '' || gitSortie(f.cwd, 'ls-remote', '--heads', 'origin', 'plan/*') !== '') return 'dossier, branche locale et branche distante retirés attendus';
+  if ((lireRegistre(f.cwd) ?? []).some((e) => e.plan === 'P2')) return 'registre sans P2';
+  const h = copieClose('workflow-p22s5-t9-horsligne-');
+  git(h.cwd, 'remote', 'set-url', 'origin', join(h.bare, 'injoignable'));
+  const r3 = paApp(h.cwd, 'P1');
+  if (r3.code !== 0 || !r3.appliques.some((l) => l.startsWith("balayage : copies de plan : git fetch impossible (") && l.endsWith("— rien n'est retiré (origin/main n'a pas pu être lue à jour)"))) return `hors ligne : une ligne, pas d'erreur : ${r3.sortie}`;
+  if (!existsSync(h.copie) || !brancheLocale(h.cwd, 'plan/P2')) return 'hors ligne : rien retiré';
+  return null;
+});
+
 // ── Contrat de lecture : première ligne `<action> — …`, sur toutes les actions rendues ci-dessus ────
 
 cas('P20/T8 contrat : chaque action rendue par les cas du moteur porte `texte`, première ligne `<action> — …` (ou nue : pousser, fini, cloturer)', () => {

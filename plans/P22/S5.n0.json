@@ -1,0 +1,47 @@
+{
+  "schema": 1,
+  "session": "P22/S5",
+  "portee": "complete",
+  "resultat": "PASS",
+  "empreinte": "c154ec82990b2d09ac75a3a7d79dcc37e9cf7a0cd4b41c8db0dcf02c057b97ce",
+  "nonSuivis": [],
+  "date": "2026-12-09T20:57:11.640Z",
+  "commandes": [
+    {
+      "nom": "tester-hooks",
+      "cmd": "node tests/tester-hooks.mjs",
+      "code": 0,
+      "dureeMs": 139594
+    },
+    {
+      "nom": "tester-scripts",
+      "cmd": "node tests/tester-scripts.mjs",
+      "code": 0,
+      "dureeMs": 750186
+    },
+    {
+      "nom": "tester-renvois",
+      "cmd": "node tests/tester-renvois.mjs",
+      "code": 0,
+      "dureeMs": 298
+    },
+    {
+      "nom": "tester-preuves",
+      "cmd": "node tests/tester-preuves.mjs",
+      "code": 0,
+      "dureeMs": 27040
+    },
+    {
+      "nom": "tester-mods",
+      "cmd": "node tests/tester-mods.mjs",
+      "code": 0,
+      "dureeMs": 8785
+    },
+    {
+      "nom": "publier-dry-run",
+      "cmd": "node plugin/bin/publier.mjs --dry-run --sans-tests",
+      "code": 0,
+      "dureeMs": 883
+    }
+  ]
+}
