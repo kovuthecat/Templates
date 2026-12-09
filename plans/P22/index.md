@@ -33,7 +33,7 @@ cadrage : les copies de session restées sur disque dans quatre projets et leur 
 | [S5](S5.md) | T8-T9 | Clôture par fusion, copie de plan retirée | Opus | high | — | S3 | `plugin/bin/prochaine-action.mjs` · `plugin/mods/` · `tests/tester-scripts.mjs` · `tests/fixtures/plans/` | [x] 2026-12-09 |
 | [S6](S6.md) | T10-T11 | Compatibilité entre plans, bandeau | Sonnet | medium | — | S5 | `plugin/bin/verifier-plan.mjs` · `plugin/mods/` · `tests/tester-scripts.mjs` · `tests/tester-mods.mjs` · `tests/fixtures/plans/` | [x] 2026-12-09 |
 | [S7](S7.md) | T12-T13 | Textes des plans en parallèle | Sonnet | medium | — | S4, S6 | `plugin/WORKFLOW.md` · `plugin/EXECUTANT.md` · `plugin/skills/orchestrer-plan/SKILL.md` · `plugin/skills/nouveau-plan/SKILL.md` · `plugin/skills/reprendre/SKILL.md` · `plugin/skills/reprendre-echec/SKILL.md` · `plugin/skills/fin-de-tache/` · `tests/tester-renvois.mjs` | [x] 2026-12-09 |
-| [S8](S8.md) | T14 | Publication 0.70.0 | Haiku | medium | — | S7 | `plugin/.claude-plugin/plugin.json` · `plugin/mods/garde-fous/.claude-plugin/plugin.json` · `plugin/mods/affichage/.claude-plugin/plugin.json` · `CHANGELOG.md` · `plugin/MIGRATION.md` · `docs/decisions/2026-12-09-plans-en-parallele-une-copie-par-plan.md` | [ ] |
+| [S8](S8.md) | T14 | Publication 0.70.0 | Haiku | medium | — | S7 | `plugin/.claude-plugin/plugin.json` · `plugin/mods/garde-fous/.claude-plugin/plugin.json` · `plugin/mods/affichage/.claude-plugin/plugin.json` · `CHANGELOG.md` · `plugin/MIGRATION.md` · `docs/decisions/2026-12-09-plans-en-parallele-une-copie-par-plan.md` | [x] 2026-12-09 |
 
 <!-- Statut : [ ] à faire · [x] fait, revue sans bloquant · [x]! fait, revue à bloquant non trié -->
 
