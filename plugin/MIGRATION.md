@@ -1,5 +1,26 @@
 # MIGRATION.md — remplacé par la skill `/migrer-projet`
 
+## Vers 0.70.0
+
+Synchroniser via `/maj-workflow`, puis lire ce qui suit.
+
+- **Nettoyer les copies restées dans le projet** : après `/maj-workflow`, lancer une fois
+  `node .claude/workflow/bin/prochaine-action.mjs --retirer-copies` dans chaque projet qui a un dossier
+  `.claude/worktrees/` (connus : MYO, ebm-msp, extension-firefox, robots-compagnons). Le script ne se
+  lance pas seul : la note le dit, il faut le lancer.
+- **Lancer un second plan** : `/nouveau-plan` puis `/orchestrer-plan P<n>` dans le dossier où le premier
+  plan tourne. Le moteur demande « dans une copie » ou « ici » ; « dans une copie » crée le dossier frère
+  `<projet>-P<n>` et te dit d'y ouvrir la conversation. Un plan seul reste dans le dossier principal.
+- **Ce qu'il faut remettre dans une copie** : les dépendances (`npm ci` ou équivalent, quelques secondes)
+  et les fichiers hors git (`.env*`, `.claude/settings.local.json`, corpus). La liste se met dans
+  `.claude/copie-plan.json`. Sans `settings.local.json`, la copie n'a ni hook ni mod.
+- **Tant qu'une copie de plan existe, `STATUS.md` ne bouge qu'aux clôtures** : les fichiers communs
+  (`TASKS.md`, `STATUS.md`, `VALIDATION.md`) s'écrivent à la clôture du plan, sur `main`.
+- **Projets dont `.git` est un fichier** : pas de copie de plan avant `node plugin/bin/rapatrier-git.mjs`
+  (voir 0.69.0). Le moteur refuse la copie avec le motif.
+- **Dépôt source (Templates)** : la copie d'un plan y est permise si `.claude/settings.local.json` est
+  copié dans la copie ; le plugin chargé reste celui du dossier principal (chemin absolu du réglage local).
+
 ## Vers 0.69.1
 
 Synchroniser via `/maj-workflow`. Rien à faire dans le projet : la règle « Maquettes » de
