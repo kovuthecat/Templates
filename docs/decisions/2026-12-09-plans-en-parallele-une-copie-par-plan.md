@@ -92,3 +92,9 @@
 
 Ordre conseillé au plan : retrait des copies d'abord (défaut actuel, indépendant), puis la sonde, puis
 la copie par plan — elle ne s'ouvre qu'une fois la sonde verte.
+
+## Suite
+
+Fait en 0.70.0 (P22) ; sonde : `docs/analyses/2026-12-09-sonde-copie-de-plan.md`. Publié le 2026-12-09
+(tag `v0.70.0` sur le dépôt de diffusion). Le plugin local lit encore `plugin/` du dossier principal :
+`claude plugin update workflow@templates --scope local` ne passe qu'après la fusion de P22/S8 dans `main`.
