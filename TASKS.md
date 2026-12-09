@@ -19,17 +19,21 @@
 ## Suites du plan P21 — à faire par l'utilisateur (`plans/P21/index.md`)
 - [ ] Rapatriement fait le 2026-11-25 (15 projets dont MYO, sauvegardes supprimées) ; `.gitdirs` garde Outil-HE, Outils, PSA uploader (aucun dossier projet trouvé) : à trier. `rapatrier-git.mjs` refuse à tort EBM-MSPv2-chutes-life (simple worktree lié de EBM-MSPv2) et ne répare pas les worktrees liés (`git worktree repair`) : à corriger
 
-## Plans en parallèle, copies retirées (`plans/P22/index.md`)
-- T1-T2 — Les copies de session sont vraiment retirées · → plans/P22/S1.md
-- T3 — Sonde : un plan dans un dossier frère · → plans/P22/S2.md
-- T4-T5 — Le moteur crée la copie d'un plan et y travaille · → plans/P22/S3.md
-- T6-T7 — Les hooks reconnaissent une copie de plan · → plans/P22/S4.md
-- T8-T9 — Clôture par fusion, copie de plan retirée · → plans/P22/S5.md
-- T10-T11 — Compatibilité entre plans, bandeau · → plans/P22/S6.md
-- T12-T13 — Textes des plans en parallèle · → plans/P22/S7.md
-- T14 — Publication 0.70.0 · → plans/P22/S8.md
-- [ ] À faire par l'utilisateur, après S8 : `--retirer-copies` dans MYO, ebm-msp, extension-firefox, robots-compagnons ;
-  apprendre à `/ranger-projets` (dossier parent, hors dépôt) les dossiers frères `<projet>-P<n>`
+## Suites du plan P22 — à faire par l'utilisateur (`plans/P22/index.md`, publié en 0.70.0)
+- [ ] `--retirer-copies` dans MYO, ebm-msp, extension-firefox, robots-compagnons ; apprendre à `/ranger-projets`
+  (dossier parent, hors dépôt) les dossiers frères `<projet>-P<n>`
+- [ ] Limite relevée à la clôture : `--retirer-copies` ne reconnaît pas comme fusionnée une copie de session dont les
+  commits ont été rejoués sous un autre hash (merge par le moteur) ; retrait manuel après `git cherry main <branche>`
+
+## Backlog des revues P22 (non bloquant, `plans/P22/S<k>.revue.md` versées)
+- **S1** — `prochaine-action.mjs` : espace manquante après « Puis rappeler : » ; `inventaireCopies()` appelé deux fois par passage ; un orphelin sans `.git` est supprimé sans autre contrôle (fenêtre étroite).
+- **S2** — durée du N0 : un premier passage a dépassé 600 s (machine chargée) ; à surveiller.
+- **S3** — `ouvrir-copie` (SKILL.md:40) à vérifier repris par S7 ; `tester-scripts` dure ~650 s, délai relevé à 20 min dans `.claude/n0.json` : à surveiller ou scinder ; code de T5 entier dans le commit de T4.
+- **S4** — `lib.mjs` : `branchesDePlan` compte les refs `origin/plan/P<x>` sans copie locale ; `copieDePlan` à mémoïser par `cwd` ; `stop-contexte` sans mention « merge, jamais rebase » quand l'amont est nul.
+- **S5** — `fusionnerMainDansCopie(...) ?? n0ApresFusion(...)` écrit à deux endroits : à factoriser.
+- **S6** — `verifier-plan.mjs` : `FICHIERS_DE_SUIVI` filtre par nom de base (peut masquer un recoupement sur un `package.json` de sous-projet) ; heuristique « chemin le plus long » non documentée.
+- **S7** — `fin-de-plan.md` étape 5 : `copies-restantes` aussi rendue pour une copie de plan ; WORKFLOW.md §5b +8 lignes ; assertion 10 de `tester-renvois` par sous-chaîne.
+- **S8** — version du mod garde-fous relevée sans changement (imposé par `tester-mods`) : reformuler l'Objectif au prochain cadrage.
 
 ## Backlog des revues P21 (non bloquant, `plans/P21/S<k>.revue.md` versées)
 - **S1** — `lire-index.mjs` existe en trois copies (`plugin/bin` + mods affichage et garde-fous) : dette de duplication à synchroniser.
