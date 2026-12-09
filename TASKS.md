@@ -19,6 +19,18 @@
 ## Suites du plan P21 — à faire par l'utilisateur (`plans/P21/index.md`)
 - [ ] Rapatriement fait le 2026-11-25 (15 projets dont MYO, sauvegardes supprimées) ; `.gitdirs` garde Outil-HE, Outils, PSA uploader (aucun dossier projet trouvé) : à trier. `rapatrier-git.mjs` refuse à tort EBM-MSPv2-chutes-life (simple worktree lié de EBM-MSPv2) et ne répare pas les worktrees liés (`git worktree repair`) : à corriger
 
+## Plans en parallèle, copies retirées (`plans/P22/index.md`)
+- T1-T2 — Les copies de session sont vraiment retirées · → plans/P22/S1.md
+- T3 — Sonde : un plan dans un dossier frère · → plans/P22/S2.md
+- T4-T5 — Le moteur crée la copie d'un plan et y travaille · → plans/P22/S3.md
+- T6-T7 — Les hooks reconnaissent une copie de plan · → plans/P22/S4.md
+- T8-T9 — Clôture par fusion, copie de plan retirée · → plans/P22/S5.md
+- T10-T11 — Compatibilité entre plans, bandeau · → plans/P22/S6.md
+- T12-T13 — Textes des plans en parallèle · → plans/P22/S7.md
+- T14 — Publication 0.70.0 · → plans/P22/S8.md
+- [ ] À faire par l'utilisateur, après S8 : `--retirer-copies` dans MYO, ebm-msp, extension-firefox, robots-compagnons ;
+  apprendre à `/ranger-projets` (dossier parent, hors dépôt) les dossiers frères `<projet>-P<n>`
+
 ## Backlog des revues P21 (non bloquant, `plans/P21/S<k>.revue.md` versées)
 - **S1** — `lire-index.mjs` existe en trois copies (`plugin/bin` + mods affichage et garde-fous) : dette de duplication à synchroniser.
 - **S2** — `prochaine-action.mjs` (`leverBloquant`) réécrit `Dépendances` par regex ; à factoriser au troisième écrivain de revue.
@@ -29,30 +41,4 @@
 
 ## Backlog de revue (non bloquant)
 
-- Backlog ancien P9 à P16 : `docs/archives/TASKS-2026-10-16.md`.
-- **P17/S2** — `plugin/bin/sync-workflow.mjs` : le filtre du socle (hors `Bash(npm ` / `Bash(npx `) est codé en dur —
-  une autre stack dans le gabarit obligerait à toucher au script.
-- **P17/S4** — `plugin/bin/brief-a-jour.mjs:~66` : le message « SANS OBJET — pas de PROJECT_BRIEF.md »
-  ne dit pas que le contrôle porte aussi sur `CLAUDE.md` ; docs (skills, gabarit, agent) non relues.
-- **P18** — `plugin/mods/garde-fous/tests/fixture-index.ts:9` : reste « Haiku | low » (fixture d'un mod, hors périmètre).
-- **P19/S2** — `plugin/bin/publier.mjs:85` : la regex BINAIRES n'a pas l'extension élargie de `sync-workflow.mjs`
-  (pdf, webp, ttf, mp4…) ; règle dupliquée et divergente, côté publier sans test.
-- **P19/S3** — `prochaine-action.mjs:enquetesDuPlan` : un `git show` par commit de `S*.echec.md` à chaque appel.
-- **P19/S4** — `pretooluse-git.mjs` : `git --no-pager add .` échappe encore à l'analyse ; `sessionstart-contexte.mjs:206`
-  et `:290` dupliquent la résolution de `CLAUDE_CONFIG_DIR` ; `publier.mjs` ne met à jour que l'entrée de la casse courante.
-- **P19/S5-S6** — `publier.mjs:290-395` : corps de `publierPayload()` non réindenté ; `tests/scenarios/lancer.mjs:87` :
-  `etatDepot` avale toute erreur git et rend `inconnu`.
-- **P20/S2-S3** — `plugin/README.md:40` décrit encore « 4 agents de session » ; `WORKFLOW.md` §3 garde une digression sur
-  le frontmatter d'agent ; `questionBudget`/`questionEnvironnement` dupliquent leur structure ; `Bash(ls:*)` mal rangé
-  dans `project-settings.json:95`.
-- **P20/S4-S5** — cinquième lecteur d'index dans `tests/scenarios/noter.mjs:63` ; en-tête périmé `prochaine-action.mjs:11` ;
-  doublons dans `verifier-plan.mjs:21,38` ; `formaterTexte` garde un bloc « données » à retirer ; `lireProse` second balayage.
-- **P20/S6-S8** — `questionConsommee` : `transmettre` rendu deux fois renvoie la réponse, trois appels git par passage ;
-  `appliquerPlan()` ~140 lignes à factoriser ; `cloturer` appelle `ranger()` à chaque appel ; `gesteEtat` (saut de ligne
-  final), `estRelue(s)` à unifier, liste des sensibles dite en prose ET en constante.
-- **P20/S9-S10** — `nouveau-plan/SKILL.md:295` contredit le bandeau réduit ; `pretooluse-git.mjs` cherche `Express :`
-  dans toute la commande ; `garde-fous/hooks/lire-index.mjs` code mort ; `lireHead` sans cache.
-- **P20/S11-S13** — budget 7b dit deux fois dans `EXECUTANT.md` ; `fin-de-plan.md:9` « ils faits » ; pile orchestrer-plan à
-  220 lignes (plafond exact) ; analyse de remesure : attribution des refus du critère B (4, pas 3), généralisation sur `cd`,
-  décompte du critère C, phrase sur `mot.txt` ; `reprendre-echec/SKILL.md:179-183` contredit `fin-de-plan.md:30-33` ;
-  `ACTION_MOTEUR` recopié en dur dans `noter.mjs:76`.
+- Backlog ancien P9 à P16 : `docs/archives/TASKS-2026-10-16.md` ; P17 à P20 : `docs/archives/TASKS-2026-12-09.md`.

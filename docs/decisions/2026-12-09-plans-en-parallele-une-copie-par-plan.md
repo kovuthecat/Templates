@@ -59,5 +59,36 @@
 | périmètre | READY | `orchestrer-plan`, `nouveau-plan`, `reprendre`, `fin-de-tache` (`fin-de-plan.md`), `WORKFLOW.md` §4b et §5, `EXECUTANT.md`, `prochaine-action.mjs`, `verifier-plan.mjs`, `lire-index.mjs`, `lib.mjs`, `sessionstart-contexte.mjs`, mod `affichage`, `/ranger-projets` ; mention périmée `wave.lock` (`reprendre-echec/SKILL.md:180`) |
 | cohérence | OPEN | `.claude/vague-en-cours.json` et `.claude/n0/` sont-ils bien propres à chaque copie (non suivis, donc absents de la copie) ? une modification de `.claude/n0.json` par un plan et pas l'autre → à vérifier par `explorateur` en S1 ; projets dont `.git` est encore un fichier : copie de plan refusée avec le motif, comme pour les vagues |
 
+## Constat du cadrage de P22 (`/nouveau-plan`, 2026-12-09)
+
+- **Copies de session restées sur disque (sonde dans `C:/Users/Kovu/Projets`)** : des dossiers
+  `.claude/worktrees/agent-*` restent dans MYO (5), ebm-msp (3), extension-firefox (1) et
+  robots-compagnons (1) alors que `git worktree list` ne les connaît plus ; la plupart sont réduits à
+  `node_modules` ou à un sous-dossier, et les branches `worktree-agent-*` restent (MYO 5,
+  robots-compagnons 1). Lecture : `git worktree remove` retire l'enregistrement même quand il n'arrive pas
+  à vider le dossier (fichiers retenus, chemins longs) ; le moteur lit un échec, garde la branche, ne
+  réessaie pas. Les trois dossiers d'ebm-msp sont complets, `.git` compris : cas distinct, à ne pas
+  supprimer sans regarder.
+- **Emplacement de la copie de plan** : dossier **frère** `<projet>-P<n>` (comme `EBM-MSPv2-chutes-life`),
+  pas sous `.claude/worktrees/` — une conversation ouverte dans un sous-dossier chargerait aussi le
+  `CLAUDE.md` du dossier parent.
+- **Mécanisme de clôture** : dans une copie, `main` ne peut pas être extrait (il l'est dans le dossier
+  principal, où un autre plan peut travailler). La clôture fusionne donc `origin/main` **dans**
+  `plan/P<n>`, relance N0 sur ce résultat, écrit les fichiers communs, puis avance `main` par un push en
+  avance rapide (`plan/P<n>:main`). Même résultat que la ligne « Fusion » ci-dessus, sans toucher au
+  dossier principal. La copie est retirée ensuite depuis le dossier principal (une copie ne se retire pas
+  depuis elle-même sous Windows).
+- **`racineDepot` rend le dossier principal depuis une copie** (`plugin/hooks/lib.mjs:234-243`) : chaque
+  usage est à trier entre « racine de la copie » et « dossier principal » (sonde de S2, correction en S4).
+- **Réponses de l'utilisateur** : plan `Parallèle : oui` ; **tant qu'une copie de plan existe, aucun plan
+  n'écrit les fichiers de suivi communs avant sa clôture** — y compris celui resté dans le dossier
+  principal (l'avancement se lit dans l'index de chaque plan).
+- **Identifiants `T-0xx`** : ceux de la rédaction sur `main` ; une copie n'en crée pas.
+- **Critique du plan** (rôle `critique-plan`), retenu : un plan en copie relancé dans le dossier principal
+  est renvoyé vers sa copie ; inscription « plan commencé » dès le premier lancement ; réponse « ici »
+  gardée ; pas de copie quand le `.git` du dossier principal est un fichier ; création de la copie reprise
+  étape par étape ; clôture poussée vers la branche du plan **et** `main`, branche distante supprimée au
+  retrait ; le dossier principal ne rebase pas une preuve locale sur une clôture entrante.
+
 Ordre conseillé au plan : retrait des copies d'abord (défaut actuel, indépendant), puis la sonde, puis
 la copie par plan — elle ne s'ouvre qu'une fois la sonde verte.
