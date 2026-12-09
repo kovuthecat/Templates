@@ -17,6 +17,14 @@
 //   node .claude/workflow/bin/prochaine-action.mjs P<n> [--json]   (projet vendoré)
 //   node plugin/bin/prochaine-action.mjs P<n> --appliquer [--json] → les gestes MÉCANIQUES, puis l'action
 //        qui demande un agent ou un humain (P20/S7/T11, ci-dessous « --appliquer »)
+//   node plugin/bin/prochaine-action.mjs --retirer-copies → geste autonome, SANS numéro de plan (P22/S1/T2) :
+//        balaie les restes de copies de session sous `.claude/worktrees/` — dossiers orphelins (absents de
+//        `git worktree list`, sans `.git`), copies enregistrées déjà fusionnées, branches `worktree-agent-*`
+//        sans copie et fusionnées (`git branch -d`, jamais `-D`) — liste ce qui est retiré et ce qui reste,
+//        n'écrit aucun commit ; sortie 0 si aucun dossier ne reste, 1 sinon. Ne touche jamais une copie
+//        enregistrée qui n'est pas celle d'une session déjà fusionnée (une session en vol y travaille).
+//        Le même balayage tourne à chaque `--collecter`, à l'action `cloturer` et à `--cloture-faite` ; tant
+//        qu'un dossier reste, `--cloture-faite` rend la question `copies-restantes` au lieu de `fini`.
 //
 // LECTURE SEULE (sauf `--appliquer`). L'état se dérive de deux sources, et d'elles seules :
 //   - l'ARBRE DE TRAVAIL (commité ou non — le code lit le disque, pour de bonnes raisons : rapport
@@ -112,12 +120,18 @@ import { racineDepot as racineDepotDuHook } from '../hooks/lib.mjs';
 const RACINE = process.cwd();
 
 const args = process.argv.slice(2);
-const plan = args.find((a) => /^P\d+$/.test(a));
+const plan = args.find((a) => /^P\d+$/.test(a)) ?? ''; // '' : geste hors plan (`--retirer-copies`)
 const etat = args.includes('--etat');
 const json = args.includes('--json');
 const appliquer = args.includes('--appliquer') && !etat;
+// Geste autonome (P22/S1/T2) : balaie les restes de copies de session, sans numéro de plan, sans commit.
+const optRetirerCopies = args.includes('--retirer-copies');
 
-if (!plan) {
+if (optRetirerCopies && args.length > 1) {
+  console.error('prochaine-action: --retirer-copies s\'utilise seul, sans numéro de plan ni autre option');
+  process.exit(2);
+}
+if (!plan && !optRetirerCopies) {
   console.error('prochaine-action: indiquer un plan (ex. P6)');
   process.exit(2);
 }
@@ -1501,7 +1515,7 @@ const ARBRE_SALE_ZONE = [
 
 /** Sources dont la question vise le plan entier, pas une session : rien ne reste lançable sans
  * décider, et l'en-tête de la question ne porte pas de `S<k>`. */
-const SOURCES_PLAN = ['rebase', 'autostash', 'racine-introuvable', 'historique-partiel', 'session-hors-vague', 'boucle-appliquer', 'ecriture-echec'];
+const SOURCES_PLAN = ['rebase', 'autostash', 'racine-introuvable', 'historique-partiel', 'session-hors-vague', 'boucle-appliquer', 'ecriture-echec', 'copies-restantes'];
 
 /** `{ question, options, graines, rapport }` pour une `question` du moteur, ou `null` si la source est
  * inconnue (l'appelant rend alors l'option unique « mettre à jour le workflow »). `options` : listes
@@ -1523,6 +1537,19 @@ function definirQuestion(action, sortie) {
         ],
         graines: [],
       };
+    case 'copies-restantes': {
+      const copies = o.copies ?? [];
+      const relancer = `\`node ${cheminScript()} ${plan} --appliquer --cloture-faite\``;
+      return {
+        question: `Des restes de copies de session ne sont pas retirés (${copies.map((c) => c.chemin).join(', ')}) : que fait-on ?`,
+        contexte: copies.map((c) => `${c.chemin} — ${c.motif}`),
+        options: [
+          `Retirer les restes : \`node ${cheminScript()} --retirer-copies\` (réessaie ce qu'un fichier retenu a empêché ; ne touche jamais la copie d'une session non fusionnée ni un dossier qui contient un .git), puis relancer ${relancer} — débloque la clôture`,
+          `Examiner puis retirer à la main ${copies.length > 1 ? 'les dossiers nommés' : 'le dossier nommé'} (\`git worktree remove --force --force <dossier>\` pour une copie enregistrée), puis relancer ${relancer} — débloque la clôture`,
+        ],
+        graines: [],
+      };
+    }
     case 'ecriture-echec':
       return {
         question: `Une écriture du moteur a échoué (${o.geste}) : que fait-on ?`,
@@ -1956,6 +1983,7 @@ function texteSimple(action, sortie) {
         l.push('   - point 6 : ranger le contexte (`PROJECT_BRIEF.md`, `TASKS.md`, `STATUS.md`, points N2 dans `VALIDATION.md`)');
         if (r.sales.length > 0) l.push(`   - fichiers encore non commités (à rattacher à leur session, jamais balayés dans un commit fourre-tout) : ${r.sales.join(', ')}`);
         if (r.enVol?.length > 0) l.push(`   - vague parallèle non collectée : ${r.enVol.join(', ')} encore inscrite(s) dans ${FICHIER_VAGUE_REL} — la clôture est refusée tant qu'il en reste : collecter chacune (\`node ${cheminScript()} ${nomPlan} --appliquer --collecter S<k>\`)`);
+        if (r.copies?.length > 0) l.push(`   - copies à retirer : ${r.copies.map((c) => `${c.chemin} (${c.motif})`).join(', ')} — la clôture est refusée tant qu'il en reste : \`node ${cheminScript()} --retirer-copies\``);
         l.push(`   Puis rappeler :\`${action.rappel}\` — le moteur pose \`Clos : <date>\` (point 5), pousse (point 7) et rend le rapport final.`);
       }
       break;
@@ -2523,6 +2551,7 @@ function copiesDuDepot() {
 
 const RACINE_COPIES = join(RACINE, '.claude', 'worktrees');
 const affiche = (p) => String(p).replaceAll('\\', '/');
+const BRANCHES_SESSION = 'worktree-agent-*';
 
 /** Chemin comparable : réel s'il existe (noms courts Windows, liens), sinon résolu ; casse ignorée sous Windows. */
 function cheminComparable(p) {
@@ -2531,6 +2560,7 @@ function cheminComparable(p) {
   return process.platform === 'win32' ? r.toLowerCase() : r;
 }
 const memeChemin = (a, b) => cheminComparable(a) === cheminComparable(b);
+const estSousCopies = (p) => cheminComparable(p).startsWith(cheminComparable(RACINE_COPIES) + sep);
 
 /** Suppression d'un dossier, avec essais (un fichier retenu se libère parfois quelques secondes plus tard). */
 const supprimerArbre = (chemin) => rmSync(chemin, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
@@ -2596,6 +2626,87 @@ function retirerCopie(chemin, branche) {
   return { retiree: !dossierRestant, lignes };
 }
 
+/** Sommets de branche (second parent) des fusions `Fusion P<n>/S<k>` faites par `--collecter` : une copie dont la
+ * tête en fait partie est celle d'une session collectée. `planCible` : seulement les fusions de ce plan. */
+function sommetsCollectes(planCible = null) {
+  const sommets = new Set();
+  for (const l of (gitBrut('log', '--merges', '--format=%P%x09%s') ?? '').split('\n')) {
+    const [parents, sujet] = l.split('\t');
+    const m = /^Fusion (P\d+)\/S\d+$/.exec((sujet ?? '').trim());
+    if (!m || (planCible && m[1] !== planCible)) continue;
+    const second = (parents ?? '').trim().split(' ')[1];
+    if (second) sommets.add(second);
+  }
+  return sommets;
+}
+
+/** Ce que le dépôt garde de copies de session — lecture seule :
+ *  - `fusionnees` : copies enregistrées sous `.claude/worktrees/` dont la session est collectée (retirables) ;
+ *  - `enVol` : copies enregistrées d'une session non collectée (jamais touchées) ; `dePlan` : celles qui portent
+ *    des commits `Plan: <planCible>/S<k>/` non fusionnés (une session de ce plan, restée là) ;
+ *  - `orphelins` : dossiers de `.claude/worktrees/` absents de `git worktree list` (`aGit` : contiennent un `.git`). */
+function inventaireCopies(planCible = null) {
+  const enregistrees = copiesDuDepot().slice(1).filter((c) => estSousCopies(c.chemin));
+  const collectes = sommetsCollectes();
+  const fusionnees = enregistrees.filter((c) => c.tete && collectes.has(c.tete));
+  const enVol = enregistrees.filter((c) => !fusionnees.includes(c));
+  const dePlan = planCible
+    ? enVol.filter((c) => c.branche && new RegExp(String.raw`Plan:\s*${planCible}/S\d+/`).test(git('log', '--format=%B', `HEAD..${c.branche}`) ?? ''))
+    : [];
+  const orphelins = [];
+  if (existsSync(RACINE_COPIES)) {
+    for (const e of readdirSync(RACINE_COPIES, { withFileTypes: true })) {
+      if (!e.isDirectory()) continue;
+      const chemin = join(RACINE_COPIES, e.name);
+      if (enregistrees.some((c) => memeChemin(c.chemin, chemin))) continue;
+      orphelins.push({ chemin, aGit: existsSync(join(chemin, '.git')) });
+    }
+  }
+  return { fusionnees, enVol, dePlan, orphelins };
+}
+
+/** Branches `worktree-agent-*` sans copie enregistrée : `{ fusionnees, autres }` (fusionnées dans la branche courante ou non). */
+function branchesSansCopie() {
+  const noms = (...a) => (git('branch', '--list', BRANCHES_SESSION, '--format=%(refname:short)', ...a) ?? '').split('\n').map((l) => l.trim()).filter(Boolean);
+  const prises = new Set(copiesDuDepot().map((c) => c.branche).filter(Boolean));
+  const fusionnees = new Set(noms('--merged', 'HEAD'));
+  const libres = noms().filter((b) => !prises.has(b));
+  return { fusionnees: libres.filter((b) => fusionnees.has(b)), autres: libres.filter((b) => !fusionnees.has(b)) };
+}
+
+/** Le balayage (P22/S1/T2), à chaque collecte, clôture et `--retirer-copies` : reprend les restes — copies
+ * enregistrées de sessions collectées dont le retrait a échoué, dossiers orphelins, branches fusionnées sans
+ * copie. Ne touche JAMAIS une copie enregistrée d'une session non collectée (elle y travaille encore). Un
+ * orphelin n'a plus d'état git à lire : retiré sans autre contrôle, sauf s'il contient un `.git` (copie
+ * complète non enregistrée : conservée, nommée). Rend `{ lignes, retirees, restantes, branchesConservees }`. */
+function balayerCopies() {
+  const lignes = [];
+  const retirees = [];
+  const restantes = [];
+  for (const c of inventaireCopies().fusionnees) {
+    const r = retirerCopie(c.chemin, c.branche);
+    lignes.push(...r.lignes);
+    (r.retiree ? retirees : restantes).push(affiche(c.chemin));
+  }
+  for (const o of inventaireCopies().orphelins) {
+    const r = retirerCopie(o.chemin, null);
+    lignes.push(...r.lignes);
+    (r.retiree ? retirees : restantes).push(affiche(o.chemin));
+  }
+  const { fusionnees, autres } = branchesSansCopie();
+  for (const b of fusionnees) {
+    try {
+      gitStrict(['branch', '-d', b]);
+      lignes.push(`branche ${b} supprimée`);
+    } catch (e) {
+      if (!(e instanceof EchecEcriture)) throw e;
+      lignes.push(`branche ${b} conservée (${e.detail})`);
+    }
+  }
+  for (const b of autres) lignes.push(`branche ${b} conservée : non fusionnée dans ${git('rev-parse', '--abbrev-ref', 'HEAD') ?? 'la branche courante'}, sans copie`);
+  return { lignes, retirees, restantes, branchesConservees: autres };
+}
+
 const brancheExiste = (b) => Boolean(b) && git('rev-parse', '--verify', '--quiet', `refs/heads/${b}`) !== null;
 
 /** La branche d'une session : celle de son inscription, sinon celle de l'agent nommé, sinon — fichier perdu — la
@@ -2614,8 +2725,8 @@ function brancheDeSession(id, inscription, agent) {
  * P<n>/S<k>` dont la ligne `Plan:` n'a PAS de barre finale (sonde P21/S5 M1 : `Plan: P<n>/S<k>/` dans le message
  * de fusion rend la preuve N0 illisible). Conflit → `merge --abort`, copie et branche conservées, conflit noté
  * dans l'inscription : `{ conflit: [fichiers] }`. Sinon retire la copie dossier compris et supprime la branche
- * (`retirerCopie` : une copie qui porte du travail non fusionné est conservée, fichiers nommés), désinscrit.
- * Rend `{ lignes, conflit }`. */
+ * (`retirerCopie` : une copie qui porte du travail non fusionné est conservée, fichiers nommés), reprend les restes
+ * des collectes précédentes (`balayerCopies`), désinscrit. Rend `{ lignes, conflit }`. */
 function fusionnerSession(id, agent) {
   const v = vaguePourEcrire(`fusion de ${id}`);
   const inscription = v.sessions[id] ?? null;
@@ -2648,6 +2759,7 @@ function fusionnerSession(id, agent) {
     const conventionnel = /^worktree-(agent-.+)$/.exec(branche)?.[1];
     const chemin = copie?.chemin ?? (conventionnel ? join(RACINE_COPIES, conventionnel) : null);
     for (const l of retirerCopie(chemin, branche).lignes) lignes.push(`${id} : ${l}`);
+    for (const l of balayerCopies().lignes) lignes.push(`balayage : ${l}`);
   }
   delete v.sessions[id];
   ecrireVagueEnCours(v);
@@ -2854,7 +2966,21 @@ function resteDeCloture(sortie) {
   // Vague parallèle (P21/S7/T16) : une session encore inscrite — ou marquée série — refuse la clôture.
   const v = sortie.vagueEnCours;
   const enVol = v ? [...Object.keys(v.sessions), ...v.serie.filter((id) => !v.sessions[id])] : [];
-  return { revues, bloquants, sales, enVol };
+  return { revues, bloquants, sales, enVol, copies: copiesRestantes() };
+}
+
+/** Les restes de copies de session que le balayage n'a pas pu retirer (P22/S1/T2), à nommer à l'utilisateur :
+ * dossiers orphelins non vidés ou porteurs d'un `.git`, copies enregistrées de sessions collectées dont le retrait
+ * a échoué, copies enregistrées de sessions de CE plan restées là sans être collectées. `[{ chemin, motif }]`. */
+function copiesRestantes() {
+  const inv = inventaireCopies(plan);
+  const vague = lireVagueEnCours();
+  const inscrites = new Set(Object.values(vague && !vague.erreur ? vague.sessions : {}).map((s) => s.branche));
+  return [
+    ...inv.fusionnees.map((c) => ({ chemin: affiche(c.chemin), motif: 'copie d\'une session déjà fusionnée, retrait échoué' })),
+    ...inv.dePlan.filter((c) => !inscrites.has(c.branche)).map((c) => ({ chemin: affiche(c.chemin), motif: `copie d'une session du plan, non fusionnée (branche ${c.branche})` })),
+    ...inv.orphelins.map((o) => ({ chemin: affiche(o.chemin), motif: o.aGit ? 'dossier non enregistré qui contient un .git' : 'dossier résiduel non vidé' })),
+  ];
 }
 
 /** Points 1 et 2 de `fin-de-plan.md` (le 3 est fait par le prélude) : incidents non commités, marqueurs transitoires. */
@@ -2869,6 +2995,8 @@ function ranger(decrire) {
     rmSync(vague, { recursive: true, force: true });
     decrire('marqueurs transitoires `.claude/vague/` nettoyés');
   }
+  // Restes de copies de session (P22/S1/T2) : repris à chaque passage, jamais une copie d'une session non collectée.
+  for (const l of balayerCopies().lignes) decrire(`balayage : ${l}`);
 }
 
 /** Chemin du script, tel qu'on le relance depuis la racine du dépôt (source : `plugin/bin/…`, vendoré : `.claude/workflow/bin/…`). */
@@ -3017,6 +3145,14 @@ function appliquerPlan() {
           ranger(decrire);
           const reste = resteDeCloture(sortie);
           const jugement = reste.revues.length > 0 || reste.bloquants.length > 0 || reste.enVol.length > 0;
+          if (optClotureFaite && !jugement && reste.copies.length > 0) {
+            // P22/S1/T2 : la clôture ne se déclare pas faite tant qu'une copie de session traîne.
+            return rendre({
+              action: 'question',
+              motif: `des restes de copies de session ne sont pas retirés (${reste.copies.map((c) => c.chemin).join(', ')}) — la clôture n'est pas posée`,
+              options: { source: 'copies-restantes', copies: reste.copies },
+            });
+          }
           if (optClotureFaite && !jugement) {
             const q = borne();
             if (q) return rendre(q);
@@ -3036,7 +3172,7 @@ function appliquerPlan() {
           }
           action.reste = reste;
           action.rappel = `node ${cheminScript()} ${plan} --appliquer --cloture-faite`;
-          return rendre(action, optClotureFaite ? `\`--cloture-faite\` refusé : reste à trier (${[...reste.revues, ...reste.bloquants.map((b) => `${b} en [x]!`), ...reste.enVol.map((id) => `${id} encore inscrite dans ${FICHIER_VAGUE_REL}`)].join(', ')})` : null);
+          return rendre(action, optClotureFaite ? `\`--cloture-faite\` refusé : reste à trier (${[...reste.revues, ...reste.bloquants.map((b) => `${b} en [x]!`), ...reste.enVol.map((id) => `${id} encore inscrite dans ${FICHIER_VAGUE_REL}`), ...reste.copies.map((c) => `copie ${c.chemin}`)].join(', ')})` : null);
         }
         default:
           // lancer, reprendre/enqueter (ci-dessus), relire, transmettre, question, validation-humaine,
@@ -3051,6 +3187,16 @@ function appliquerPlan() {
 }
 
 // ── Sortie ───────────────────────────────────────────────────────────────────────────────────────────
+if (optRetirerCopies) {
+  // Geste hors plan (P22/S1/T2) : le balayage seul, aucun commit. 0 : aucun dossier ne reste ; 1 : il en reste.
+  const b = balayerCopies();
+  const ecrire = (l) => process.stdout.write(`${l}\n`);
+  if (b.lignes.length === 0) ecrire('aucun reste de copie de session à retirer');
+  for (const l of b.lignes) ecrire(l);
+  ecrire(`${b.retirees.length} dossier(s) retiré(s), ${b.restantes.length} dossier(s) restant(s)${b.restantes.length > 0 ? ` : ${b.restantes.join(', ')}` : ''}`);
+  process.exit(b.restantes.length > 0 ? 1 : 0);
+}
+
 if (appliquer) {
   const r = appliquerPlan();
   if (r.erreur) {

@@ -5482,6 +5482,7 @@ const remplirDossierIgnore = (copie) => {
     writeFileSync(join(copie, 'node_modules', `pkg${i}`, 'lib', 'index.js'), 'module.exports = 1;\n');
   }
 };
+const retirerCopies = (cwd) => lancer(PROCHAINE_ACTION, ['--retirer-copies'], cwd);
 
 cas('P22/T1 copie propre (dossier ignoré volumineux, verrou de l\'outil Agent) → retirée dossier compris, enregistrement et branche partis', () => {
   const cwd = planCopies('workflow-p22-propre-');
@@ -5502,7 +5503,7 @@ cas('P22/T1 copie propre (dossier ignoré volumineux, verrou de l\'outil Agent) 
   return null;
 });
 
-cas('P22/T1 copie avec du travail non fusionné (fichier non suivi non ignoré, fichier suivi modifié) → conservée, fichiers nommés', () => {
+cas('P22/T1 copie avec du travail non fusionné (fichier non suivi non ignoré, fichier suivi modifié) → conservée, fichiers nommés ; retirée dès qu\'il n\'en reste plus', () => {
   const cwd = planCopies('workflow-p22-sale-');
   const copie = ouvrirCopie(cwd, 'a1');
   appliquerJson(cwd, ['--lancee', 'S1', '--agent', 'a1']);
@@ -5516,6 +5517,15 @@ cas('P22/T1 copie avec du travail non fusionné (fichier non suivi non ignoré, 
   if (!ligne || !ligne.includes('notes-locales.txt') || !ligne.includes('src/a.mjs')) return `ligne nommant les deux fichiers attendue : ${JSON.stringify(r.appliques)}`;
   if (ligne.includes('node_modules')) return `un dossier ignoré ne compte pas : ${ligne}`;
   if (!estEnregistree(cwd, copie) || !brancheLocale(cwd, 'worktree-agent-a1')) return 'copie enregistrée et branche conservées attendues';
+  // Une copie enregistrée d'une session déjà fusionnée mais qui porte du travail : le balayage la nomme, ne la touche pas.
+  const seul = retirerCopies(cwd);
+  if (!existsSync(join(copie, 'notes-locales.txt')) || !/conservée : fichiers non fusionnés/.test(seul.sortie)) return `le balayage ne touche pas une copie qui porte du travail :\n${seul.sortie}`;
+  // Le travail rangé (supprimé / rétabli), le geste autonome reprend la copie.
+  rmSync(join(copie, 'notes-locales.txt'));
+  git(copie, 'checkout', '--', 'src/a.mjs');
+  const apres = retirerCopies(cwd);
+  if (apres.code !== 0) return `sortie 0 attendue une fois la copie propre, reçu ${apres.code} :\n${apres.sortie}`;
+  if (existsSync(copie) || brancheLocale(cwd, 'worktree-agent-a1') || enregistrees(cwd).some((c) => c.endsWith('/agent-a1'))) return `copie, branche et enregistrement partis attendus :\n${apres.sortie}`;
   return null;
 });
 
@@ -5535,6 +5545,107 @@ cas('P22/T1 git a retiré l\'enregistrement mais pas le contenu (fichier .git su
   if (brancheLocale(cwd, 'worktree-agent-a1')) return `la branche doit être supprimée : ${JSON.stringify(r.appliques)}`;
   if (!readFileSync(join(cwd, 'src', 'a.mjs'), 'utf8').includes('// S1/T1')) return 'le commit de S1 doit être fusionné dans main';
   if (r.appliques.some((l) => /à retirer à la main/.test(l))) return `plus jamais « à retirer à la main » : ${JSON.stringify(r.appliques)}`;
+  return null;
+});
+
+cas('P22/T2 `--retirer-copies` : orphelin réduit à un dossier ignoré → retiré, sortie 0 ; sans numéro de plan, aucun commit', () => {
+  const cwd = planCopies('workflow-p22-orphelin-');
+  const orphelin = join(cwd, '.claude', 'worktrees', 'agent-vieux');
+  mkdirSync(join(orphelin, 'node_modules', 'x'), { recursive: true });
+  writeFileSync(join(orphelin, 'node_modules', 'x', 'y.js'), '1\n');
+  const avant = gitSortie(cwd, 'rev-parse', 'HEAD');
+  const r = retirerCopies(cwd);
+  if (r.code !== 0) return `sortie 0 attendue, reçu ${r.code} :\n${r.sortie}`;
+  if (existsSync(orphelin)) return `l'orphelin doit être supprimé :\n${r.sortie}`;
+  if (!/dossier résiduel .*\/agent-vieux retiré/.test(r.sortie) || !/1 dossier\(s\) retiré\(s\), 0 dossier\(s\) restant\(s\)/.test(r.sortie)) return `compte rendu attendu :\n${r.sortie}`;
+  if (gitSortie(cwd, 'rev-parse', 'HEAD') !== avant || !depotPropre(cwd)) return 'aucun commit ni fichier écrit';
+  const encore = retirerCopies(cwd);
+  if (encore.code !== 0 || !/^aucun reste de copie de session à retirer/.test(encore.sortie)) return `second passage : rien à retirer attendu :\n${encore.sortie}`;
+  const usage = lancer(PROCHAINE_ACTION, ['P9', '--retirer-copies'], cwd);
+  if (usage.code !== 2 || !/--retirer-copies s'utilise seul/.test(usage.sortie)) return `refus d'usage attendu avec un numéro de plan, reçu ${usage.code} : ${usage.sortie}`;
+  return null;
+});
+
+cas('P22/T2 `--retirer-copies` : dossier qui contient encore un .git (copie complète non enregistrée) → conservé, nommé, sortie 1', () => {
+  const cwd = planCopies('workflow-p22-gitrestant-');
+  const complet = join(cwd, '.claude', 'worktrees', 'agent-complet');
+  mkdirSync(join(complet, 'src'), { recursive: true });
+  writeFileSync(join(complet, '.git'), 'gitdir: /introuvable/.git/worktrees/agent-complet\n');
+  writeFileSync(join(complet, 'src', 'travail.mjs'), 'export const t = 1;\n');
+  const r = retirerCopies(cwd);
+  if (r.code !== 1) return `sortie 1 attendue, reçu ${r.code} :\n${r.sortie}`;
+  if (!existsSync(join(complet, 'src', 'travail.mjs'))) return 'le dossier doit rester intact';
+  if (!/dossier .*\/agent-complet contient encore un \.git/.test(r.sortie) || !/0 dossier\(s\) retiré\(s\), 1 dossier\(s\) restant\(s\) : /.test(r.sortie)) return `dossier nommé attendu :\n${r.sortie}`;
+  return null;
+});
+
+cas('P22/T2 `--retirer-copies` : la copie d\'une session en vol (propre, enregistrée, non collectée) reste intacte, sa branche aussi ; branches : fusionnée supprimée, non fusionnée nommée', () => {
+  const cwd = planCopies('workflow-p22-envol-');
+  const vol = ouvrirCopie(cwd, 'v1');
+  appliquerJson(cwd, ['--lancee', 'S1', '--agent', 'v1']);
+  travaillerDansCopie(vol, 'S1', ['T1']); // un commit, arbre propre : un balayage naïf la prendrait pour retirable
+  const sansCommit = ouvrirCopie(cwd, 'v2'); // session qui vient de partir : sa tête est celle de main (« fusionnée » au sens de git)
+  appliquerJson(cwd, ['--lancee', 'S2', '--agent', 'v2']);
+  git(cwd, 'branch', 'worktree-agent-ancienne', 'HEAD');
+  const wip = ouvrirCopie(cwd, 'wip');
+  travaillerDansCopie(wip, 'S1', ['T9']);
+  git(cwd, 'worktree', 'remove', '--force', wip); // branche sans copie, non fusionnée
+  const avant = gitSortie(cwd, 'rev-parse', 'HEAD');
+  const r = retirerCopies(cwd);
+  if (r.code !== 0) return `sortie 0 attendue (aucun dossier ne reste), reçu ${r.code} :\n${r.sortie}`;
+  for (const [c, b] of [[vol, 'worktree-agent-v1'], [sansCommit, 'worktree-agent-v2']]) {
+    if (!existsSync(c) || !estEnregistree(cwd, c) || !brancheLocale(cwd, b)) return `la copie en vol ${c} (et ${b}) doit rester intacte :\n${r.sortie}`;
+  }
+  if (brancheLocale(cwd, 'worktree-agent-ancienne')) return `la branche fusionnée sans copie doit être supprimée :\n${r.sortie}`;
+  if (!brancheLocale(cwd, 'worktree-agent-wip') || !/branche worktree-agent-wip conservée : non fusionnée dans main, sans copie/.test(r.sortie)) return `la branche non fusionnée doit rester, nommée :\n${r.sortie}`;
+  if (gitSortie(cwd, 'rev-parse', 'HEAD') !== avant) return 'aucun commit écrit';
+  if (Object.keys(lireVague(cwd)?.sessions ?? {}).join() !== 'S1,S2') return `la vague en vol reste inscrite : ${JSON.stringify(lireVague(cwd))}`;
+  return null;
+});
+
+cas('P22/T2 clôture : un reste de copie → question `copies-restantes` (dossiers et commande nommés), jamais `fini` ; le reste parti → `fini`', () => {
+  const toutFait = (t) => SANS_S3(t).replaceAll('| [ ] |', '| [x] 2026-11-25 |').replaceAll('| medium |', '| low |').replaceAll('| high |', '| low |');
+  const cwd = planCopies('workflow-p22-cloture-', { transformer: toutFait });
+  const reste = join(cwd, '.claude', 'worktrees', 'agent-reste');
+  mkdirSync(reste, { recursive: true });
+  writeFileSync(join(reste, '.git'), 'gitdir: /introuvable/.git/worktrees/agent-reste\n'); // jamais retiré par le balayage
+  const nom = reste.replaceAll('\\', '/');
+  // Sans `--cloture-faite` : l'action `cloturer` porte les copies et la ligne « copies à retirer ».
+  const cloturer = appliquerJson(cwd);
+  if (cloturer.action?.action !== 'cloturer' || cloturer.action.reste?.copies?.map((c) => c.chemin).join() !== nom) return `cloturer avec copies=[${nom}] attendu : ${cloturer.sortie}`;
+  if (!cloturer.action.texte.includes(`   - copies à retirer : ${nom} (dossier non enregistré qui contient un .git) — la clôture est refusée tant qu'il en reste : \`node ${SCRIPT_PA} --retirer-copies\``)) return `ligne « copies à retirer » attendue :\n${cloturer.action.texte}`;
+  const r = appliquerJson(cwd, ['--cloture-faite']);
+  const relancer = `\`node ${SCRIPT_PA} P9 --appliquer --cloture-faite\``;
+  const v = verifierQuestion(r, {
+    source: 'copies-restantes', entete: 'P9',
+    question: `Des restes de copies de session ne sont pas retirés (${nom}) : que fait-on ?`,
+    options: [
+      `1. Retirer les restes : \`node ${SCRIPT_PA} --retirer-copies\` (réessaie ce qu'un fichier retenu a empêché ; ne touche jamais la copie d'une session non fusionnée ni un dossier qui contient un .git), puis relancer ${relancer} — débloque la clôture`,
+      `2. Examiner puis retirer à la main le dossier nommé (\`git worktree remove --force --force <dossier>\` pour une copie enregistrée), puis relancer ${relancer} — débloque la clôture`,
+    ],
+    reste: 'rien',
+    contient: [`${nom} — dossier non enregistré qui contient un .git`],
+  });
+  if (v) return v;
+  if (/^Clos\s*:/m.test(readFileSync(join(cwd, 'plans', 'P9', 'index.md'), 'utf8'))) return 'aucun `Clos :` ne doit être posé tant qu\'un reste traîne';
+  rmSync(reste, { recursive: true, force: true });
+  const fini = appliquerJson(cwd, ['--cloture-faite']);
+  if (fini.action?.action !== 'fini') return `fini attendu une fois le dossier parti : ${fini.sortie}`;
+  if (!/^Clos\s*:/m.test(readFileSync(join(cwd, 'plans', 'P9', 'index.md'), 'utf8'))) return '`Clos :` attendu';
+  return null;
+});
+
+cas('P22/T2 clôture : copie enregistrée d\'une session du plan non collectée (commits `Plan: P9/S<k>/`) → nommée, jamais retirée ; une copie sans lien avec le plan ne bloque pas', () => {
+  const toutFait = (t) => SANS_S3(t).replaceAll('| [ ] |', '| [x] 2026-11-25 |').replaceAll('| medium |', '| low |').replaceAll('| high |', '| low |');
+  const cwd = planCopies('workflow-p22-cloture-enregistree-', { transformer: toutFait });
+  const etrangere = ouvrirCopie(cwd, 'autre'); // un agent sans commit du plan : n'est pas une copie « de session du plan »
+  const restee = ouvrirCopie(cwd, 'restee');
+  travaillerDansCopie(restee, 'S1', ['T1']);
+  const r = appliquerJson(cwd, ['--cloture-faite']);
+  const nom = restee.replaceAll('\\', '/');
+  if (r.action?.options?.source !== 'copies-restantes' || r.action.options.copies.map((c) => c.chemin).join() !== nom) return `question copies-restantes nommant ${nom} seule attendue : ${r.sortie}`;
+  if (!existsSync(restee) || !existsSync(etrangere) || !brancheLocale(cwd, 'worktree-agent-restee')) return 'aucune copie enregistrée non collectée ne doit être touchée';
+  if (!r.action.options.copies[0].motif.includes('branche worktree-agent-restee')) return `motif attendu : ${JSON.stringify(r.action.options.copies)}`;
   return null;
 });
 
