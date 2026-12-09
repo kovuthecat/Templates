@@ -6799,6 +6799,80 @@ cas('T14 verifier-plan : des lignes `>` APRÈS le premier `## ` (citations) ne c
   return r.avertissements.length === 0 ? null : `aucun avertissement attendu (bandeau de 2), reçu ${JSON.stringify(r.avertissements)}`;
 });
 
+// ── P22/S6/T10 — compatibilité avec les autres plans ouverts ────────────────────────────────────
+/** Dépôt jetable : P1 (zone `src/a.mjs`) + les autres plans demandés `{ nom, zone, coche, clos, sansWorkflow }`. */
+function planAvecVoisins(voisins) {
+  const cwd = planAvecFiche({ bandeau: 2, lignes: 30 });
+  for (const v of voisins) {
+    mkdirSync(join(cwd, 'plans', v.nom), { recursive: true });
+    writeFileSync(join(cwd, 'plans', v.nom, 'index.md'), [
+      `# Plan ${v.nom}`, '', ...(v.sansWorkflow ? [] : ['Workflow : v1']), ...(v.clos ? ['Clos : 2026-12-09'] : []), 'Preuve N0 : requise', '', '## Sessions',
+      '| Session | Tâches | Titre | Modèle | Effort | Env. | Dépend de | Zone modifiée | Statut |',
+      '| --- | --- | --- | --- | --- | --- | --- | --- | --- |',
+      `| [S2](S2.md) | T1 | Deux | Sonnet | high | — | — | ${v.zone} | ${v.coche ? '[x]' : '[ ]'} |`,
+      '', '## Ordonnancement', '- **Vague 1** : S2.', '',
+    ].join('\n'));
+  }
+  return cwd;
+}
+const compat = (cwd) => {
+  const r = lancer(join(BIN, 'verifier-plan.mjs'), ['P1', '--json'], cwd);
+  return { code: r.code, ...JSON.parse(r.sortie) };
+};
+
+cas('P22/T10 verifier-plan : deux plans disjoints → « parallélisable avec P2 », RAS, code 0', () => {
+  const r = compat(planAvecVoisins([{ nom: 'P2', zone: '`src/b.mjs`' }]));
+  if (r.resultat !== 'RAS' || r.code !== 0) return `RAS (code 0) attendu, reçu ${JSON.stringify(r)}`;
+  if (!r.avertissements.includes('parallélisable avec P2')) return `« parallélisable avec P2 » attendu, reçu ${JSON.stringify(r.avertissements)}`;
+  if (JSON.stringify(r.compatibilite) !== JSON.stringify([{ plan: 'P2', partage: [] }])) return `compatibilite attendue vide pour P2, reçu ${JSON.stringify(r.compatibilite)}`;
+  return null;
+});
+
+cas('P22/T10 verifier-plan : zone commune → chemins nommés (S1 ↔ P2/S2), RAS, code 0, pas de « RAS » muet', () => {
+  const cwd = planAvecVoisins([{ nom: 'P2', zone: '`src/a.mjs`, `src/b.mjs`' }]);
+  const r = compat(cwd);
+  if (r.resultat !== 'RAS' || r.code !== 0) return `code d'un plan sans écart attendu, reçu ${JSON.stringify(r)}`;
+  if (!r.avertissements.some((a) => /^partage avec P2 : `src\/a\.mjs` \(S1 ↔ P2\/S2\)$/.test(a))) return `ligne « partage avec P2 » attendue, reçu ${JSON.stringify(r.avertissements)}`;
+  if (r.compatibilite[0]?.partage?.[0]?.chemin !== 'src/a.mjs') return `partage JSON attendu, reçu ${JSON.stringify(r.compatibilite)}`;
+  const texte = lancer(join(BIN, 'verifier-plan.mjs'), ['P1'], cwd);
+  if (!/^RAS/.test(texte.sortie) || !/avertissement — partage avec P2/.test(texte.sortie)) return `sortie texte : RAS + ligne d'avertissement attendus, reçu ${texte.sortie}`;
+  return null;
+});
+
+cas('P22/T10 verifier-plan : session cochée, plan clos, plan sans Workflow, fichier de suivi commun → ignorés', () => {
+  const cochee = compat(planAvecVoisins([{ nom: 'P2', zone: '`src/a.mjs`', coche: true }]));
+  if (cochee.avertissements.some((a) => /partage/.test(a))) return `session cochée ignorée attendue, reçu ${JSON.stringify(cochee.avertissements)}`;
+  const clos = compat(planAvecVoisins([{ nom: 'P2', zone: '`src/a.mjs`', clos: true }]));
+  if (clos.compatibilite.length !== 0 || clos.avertissements.length !== 0) return `plan clos ignoré attendu, reçu ${JSON.stringify(clos)}`;
+  const sans = compat(planAvecVoisins([{ nom: 'P2', zone: '`src/a.mjs`', sansWorkflow: true }]));
+  if (sans.compatibilite.length !== 0) return `plan non stampé ignoré attendu, reçu ${JSON.stringify(sans)}`;
+  const cwd = planAvecVoisins([{ nom: 'P2', zone: '`TASKS.md`' }]);
+  const idx = join(cwd, 'plans', 'P1', 'index.md');
+  writeFileSync(idx, readFileSync(idx, 'utf8').replace('`src/a.mjs`', '`src/a.mjs`, `TASKS.md`'));
+  const suivi = compat(cwd);
+  if (suivi.avertissements.join('|') !== 'parallélisable avec P2') return `fichier de suivi ignoré attendu, reçu ${JSON.stringify(suivi.avertissements)}`;
+  return null;
+});
+
+cas('P22/T10 verifier-plan : un seul plan ouvert → aucune ligne ajoutée', () => {
+  const r = compat(planAvecFiche({ bandeau: 2, lignes: 30 }));
+  return r.avertissements.length === 0 && r.compatibilite.length === 0 ? null : `rien attendu, reçu ${JSON.stringify(r)}`;
+});
+
+cas('P22/T10 verifier-plan : index lu sur la branche plan/P2 quand elle existe', () => {
+  const cwd = planAvecVoisins([{ nom: 'P2', zone: '`src/b.mjs`' }]);
+  const git = (...a) => execFileSync('git', a, { cwd, stdio: 'pipe' });
+  git('init', '-q'); git('config', 'user.email', 't@l'); git('config', 'user.name', 'T'); git('config', 'commit.gpgsign', 'false');
+  git('checkout', '-q', '-b', 'plan/P2');
+  const idx = join(cwd, 'plans', 'P2', 'index.md');
+  writeFileSync(idx, readFileSync(idx, 'utf8').replace('`src/b.mjs`', '`src/a.mjs`'));
+  git('add', '.'); git('commit', '-q', '-m', 'p2');
+  git('checkout', '-q', '-b', 'main');
+  writeFileSync(idx, readFileSync(idx, 'utf8').replace('`src/a.mjs`', '`src/b.mjs`')); // le dossier dit « disjoint »
+  const r = compat(cwd);
+  return r.avertissements.some((a) => /^partage avec P2 : `src\/a\.mjs`/.test(a)) ? null : `la branche plan/P2 doit faire foi, reçu ${JSON.stringify(r.avertissements)}`;
+});
+
 cas('T14 squelette-session.md : le bandeau, avec TOUS ses écarts possibles, tient dans 6 lignes ; plus de modèle/effort/vague ni de consignes d\'exécutant', () => {
   const bloc = extraireBlocMd(join(RACINE, 'plugin', 'skills', 'nouveau-plan', 'references', 'squelette-session.md')).replace(/<!--[\s\S]*?-->\n?/g, '');
   const entete = bloc.split(/^## /m)[0];

@@ -1,10 +1,11 @@
 #!/usr/bin/env node
 // Contrôles mécaniques seulement. Le jugement sémantique reste à verificateur-plan.
 // Format canonique dans S<n>.md : - Lire : `chemin` / - Modifier : `chemin` (créer).
-import { readFileSync, existsSync } from 'node:fs';
+import { readFileSync, readdirSync, existsSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
 import { resolve, relative, dirname, isAbsolute } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { analyserIndex, parseTaches, recoupementsDeZones } from './lire-index.mjs';
+import { analyserIndex, parseTaches, recoupementsDeZones, cheminsDeZone, cheminsSeRecoupent } from './lire-index.mjs';
 
 // Plafonds de taille d'une fiche de session (P20/S9/T14 ; mesure sur P16-P19 : bandeaux de 12 à 16
 // lignes, fiches de 76 à 276 lignes, médiane 150). Des AVERTISSEMENTS, jamais un écart : une fiche
@@ -20,6 +21,51 @@ const erreurs = [];
 const signaler = (session, controle, motif) => erreurs.push({ session, controle, motif });
 // Avertissements : jamais un écart, le plan reste valide.
 const avertissements = [];
+const compatibilite = [];
+
+// Fichiers de suivi communs : reportés à la clôture de chaque plan, ils ne comptent pas comme recoupement.
+const FICHIERS_DE_SUIVI = new Set(['TASKS.md', 'STATUS.md', 'VALIDATION.md', 'CHANGELOG.md', 'plugin.json', 'marketplace.json', 'package.json']);
+const estSuivi = (chemin) => FICHIERS_DE_SUIVI.has(chemin.split('/').pop());
+
+// Index d'un autre plan : sur sa branche `plan/P<x>` quand elle existe (le plan qui tourne en copie y a son
+// index à jour), sinon le fichier du dossier. `undefined` si illisible.
+function indexDuPlan(dossier, nom) {
+  try {
+    execFileSync('git', ['rev-parse', '--verify', '--quiet', `refs/heads/plan/${nom}`], { cwd: dossier, stdio: 'pipe' });
+    return execFileSync('git', ['show', `plan/${nom}:plans/${nom}/index.md`], { cwd: dossier, encoding: 'utf8', stdio: 'pipe' });
+  } catch { /* pas de branche, ou pas de git : le fichier du dossier */ }
+  try { return readFileSync(resolve(dossier, 'plans', nom, 'index.md'), 'utf8'); } catch { return undefined; }
+}
+
+/** Pour chaque autre plan ouvert (stampé `Workflow :`, sans `Clos :`) : les chemins que les zones de ce plan
+ * partagent avec les sessions NON cochées de l'autre. `[{ plan, partage: [{ chemin, a, b }] }]`. */
+function compatibiliteAvecLesAutres(dossier, courant, sessionsCourant) {
+  let noms;
+  try { noms = readdirSync(resolve(dossier, 'plans')); } catch { return []; }
+  const resultats = [];
+  for (const nom of noms.filter((n) => /^P\d+$/.test(n) && n !== courant).sort((x, y) => Number(x.slice(1)) - Number(y.slice(1)))) {
+    const texte = indexDuPlan(dossier, nom)?.replace(/\r\n/g, '\n');
+    if (texte === undefined) continue;
+    const autre = analyserIndex(texte);
+    if (autre.workflow === null || autre.aLigneClos) continue;
+    const partage = [];
+    for (const sa of sessionsCourant) {
+      for (const sb of autre.sessions.filter((s) => !s.coche)) {
+        const zb = cheminsDeZone(sb.zone).chemins;
+        for (const ca of cheminsDeZone(sa.zone).chemins) {
+          const cb = zb.find((c) => cheminsSeRecoupent(ca, c));
+          if (cb === undefined) continue;
+          const chemin = cb.length > ca.length ? cb : ca;
+          if (!estSuivi(chemin) && !partage.some((p) => p.chemin === chemin && p.a === sa.session && p.b === sb.session)) {
+            partage.push({ chemin, a: sa.session, b: sb.session });
+          }
+        }
+      }
+    }
+    resultats.push({ plan: nom, partage });
+  }
+  return resultats;
+}
 try {
   if (!plan) throw new Error('indiquer P<n>');
   // Fins de ligne CRLF (plan réécrit sous Windows) ramenées à LF : sans quoi `$` ne correspond plus
@@ -151,8 +197,17 @@ try {
       signaler(s.id, 1, `chemin absent sans création préalable : ${f.chemin}`);
     }
   }
+  // Compatibilité avec les autres plans ouverts (P22/S6/T10) : des AVERTISSEMENTS, jamais un écart.
+  try {
+    for (const c of compatibiliteAvecLesAutres(racine, plan, lu.sessions)) {
+      compatibilite.push(c);
+      avertissements.push(c.partage.length === 0
+        ? `parallélisable avec ${c.plan}`
+        : `partage avec ${c.plan} : ${c.partage.map((p) => `\`${p.chemin}\` (${p.a} ↔ ${c.plan}/${p.b})`).join(', ')}`);
+    }
+  } catch { /* lecture impossible : aucune compatibilité affirmée */ }
 } catch (e) { signaler(plan ?? 'plan', 0, e.message); }
-const resultat = { resultat: erreurs.length ? 'ECART' : 'RAS', erreurs, avertissements };
+const resultat = { resultat: erreurs.length ? 'ECART' : 'RAS', erreurs, avertissements, compatibilite };
 const texteAvertissements = avertissements.map(a => `avertissement — ${a}`).join('\n');
 console.log(json ? JSON.stringify(resultat) : [
   erreurs.length ? erreurs.map(e => `${e.session} · ${e.controle} — ${e.motif}`).join('\n') : 'RAS — contrôles mécaniques du plan',
