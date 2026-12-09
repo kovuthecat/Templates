@@ -44,7 +44,7 @@ seulement avant un changement délibéré, jamais avant une escalade.
 Un plan est précédé d'une **décision écrite** : QUOI/POURQUOI pas tranché, idée neuve comprise → `/cadrer` (sortie dans `docs/decisions/`) ;
 question sur un existant qui a dérivé → `/revue-de-conception`. Puis Opus déroule `/nouveau-plan`, qui crée `plans/P<n>/` : `index.md`
 (objectif, sessions, vagues — **seul endroit où vit le statut**) et un `S<k>.md` par session (décision, chemins, étapes ; bandeau réduit aux
-écarts à la règle commune). Les sessions s'exécutent **une à la fois**. Une correction qui débloque un plan s'y ajoute (pas `P<n+1>`).
+écarts à la règle commune). Les sessions s'exécutent **une à la fois par dossier** (hors vague parallèle) ; un second plan en même temps a sa copie (§5b). Une correction qui débloque un plan s'y ajoute (pas `P<n+1>`).
 
 ### 4a. Un statut, un seul endroit — *domicile, les autres fichiers renvoient ici*
 Avancement d'une tâche : `plans/P<n>/index.md`, jamais `S<k>.md` ni `TASKS.md` · backlog non planifié : `TASKS.md` · état de l'app :
@@ -63,6 +63,8 @@ dernière ligne : `Plan: P<n>/S<k>/T<m>`. Fichiers de la tâche, `S<k>.md`, `.ec
 - **Fin de tour = arbre propre et poussé** : un commit local n'existe pour aucune autre machine, cloud compris. `Stop` refuse sinon (§7) ;
   exemptions : pas de remote, remote injoignable (signalé), session planifiée (rappel). `git pull --rebase` avant de pousser ; conflit →
   **question**. Fin de plan : `STATUS.md`, `TASKS.md`, `VALIDATION.md` à jour, un dernier push.
+- **Dans une copie de plan** (§5b, branche `plan/P<n>`) : pousser `plan/P<n>`, jamais `main` avant la clôture ; `STATUS.md`, `TASKS.md`,
+  `VALIDATION.md` ne s'écrivent qu'à la clôture (`prochaine-action.mjs --suivi-commun` dit `ecrire` ou `reporter`).
 - Arrêt en cours de tâche ou N0 rouge : chaînage manuel → branche `wip/P<n>-S<k>` poussée avec `.echec.md`, jamais `main` ; mode orchestré →
   `.echec.md` commité **sur la branche courante** (l'arbre est partagé).
 - `main` impossible (cloud) : pousser la branche et la **nommer** en relance (`Commit : <sha> poussé sur <branche>`) ; premier geste suivant :
@@ -102,9 +104,15 @@ Lis ${CLAUDE_PLUGIN_ROOT}/EXECUTANT.md en entier avant ton premier geste : il po
   obsolètes, tenir `Remédiation Opus :`, clôturer), puis rend l'action qui demande un agent ou un humain. L'orchestrateur relaie son `texte`
   et l'exécute ; il ne décide rien. Seule une `validation-humaine` arrête entre deux vagues.
 
-**Deux modes de plan.** `Parallèle : non` (ou ligne absente) : une session à la fois dans l'arbre courant, aucun
-worktree. `Parallèle : oui` : toutes les sessions d'une vague partent ensemble, chacune dans sa copie isolée
+**Deux modes de plan.** `Parallèle : non` (ou ligne absente) : une session à la fois dans le dossier du plan, aucun
+worktree par session. `Parallèle : oui` : toutes les sessions d'une vague partent ensemble, chacune dans sa copie isolée
 (`isolation: "worktree"`), fusionnées dans `main` à la collecte — `docs/decisions/2026-11-25-vagues-paralleles-au-choix-et-incidents.md`.
+
+**Deux plans en même temps.** Le premier reste dans le dossier principal ; `/orchestrer-plan` lance le second dans une copie (dossier
+frère `<projet>-P<n>`, branche `plan/P<n>` poussée à chaque fin de session), avec sa propre conversation. Le plan se rédige et se pousse sur
+`main` ; la fusion dans `main` n'a lieu qu'à la clôture. **Tant qu'une copie de plan existe, aucun plan n'écrit `STATUS.md`, `TASKS.md`,
+`VALIDATION.md`, version ni `CHANGELOG.md` avant sa clôture** ; dans la copie, les vagues `Parallèle : oui` repassent en série
+(`docs/decisions/2026-12-09-plans-en-parallele-une-copie-par-plan.md`).
 
 **Sous-agent, seule voie d'orchestration**, en arrière-plan quel que soit l'environnement : il hérite du navigateur in-app et des
 permissions ; son verdict, ce sont ses commits (§4b) ; ses délégations sont **attendues dans son tour** (notification reçue avant de finir) et

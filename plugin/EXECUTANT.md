@@ -89,6 +89,11 @@ ne partent pas.
 - **Jamais de worktree** — sauf si ton prompt dit que tu tournes déjà dans une copie isolée (vague
   parallèle, `WORKFLOW.md` §5b) : tu y commits sur ta branche, **sans cocher l'index ni toucher
   `STATUS.md`/`TASKS.md`** (le moteur le fait à la collecte) ; tu n'en ouvres pas d'autre.
+- **Suivi commun** : avant d'écrire `STATUS.md`, `TASKS.md` ou `VALIDATION.md`, lance
+  `node plugin/bin/prochaine-action.mjs --suivi-commun` (`.claude/workflow/bin/` si vendoré, sans numéro de plan) ;
+  `reporter` → ne les écris pas, dis-le au bilan (la clôture du plan les écrit).
+- **Dans une copie de plan** (branche `plan/P<n>`, dossier frère `<projet>-P<n>`) : tu pousses
+  `plan/P<n>`, jamais `main` ; la fusion dans `main` est celle de la clôture, pas la tienne.
 
 ## Fin de tâche
 
