@@ -26,7 +26,7 @@ cadrage : les copies de session restées sur disque dans quatre projets et leur 
 ## Sessions
 | Session | Tâches | Titre | Modèle | Effort | Env. | Dépend de | Zone modifiée | Statut |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| [S1](S1.md) | T1-T2 | Les copies de session sont vraiment retirées | Sonnet | high | — | — | `plugin/bin/prochaine-action.mjs` · `plugin/mods/` · `tests/tester-scripts.mjs` · `tests/fixtures/plans/` | [ ] |
+| [S1](S1.md) | T1-T2 | Les copies de session sont vraiment retirées | Sonnet | high | — | — | `plugin/bin/prochaine-action.mjs` · `plugin/mods/` · `tests/tester-scripts.mjs` · `tests/fixtures/plans/` | [x] 2026-12-09 |
 | [S2](S2.md) | T3 | Sonde : un plan dans un dossier frère | Sonnet | high | — | — | `docs/analyses/2026-12-09-sonde-copie-de-plan.md` | [ ] |
 | [S3](S3.md) | T4-T5 | Le moteur crée la copie d'un plan et y travaille | Opus | high | — | S1, S2 | `plugin/bin/prochaine-action.mjs` · `plugin/mods/` · `tests/tester-scripts.mjs` · `tests/fixtures/plans/` | [ ] |
 | [S4](S4.md) | T6-T7 | Les hooks reconnaissent une copie de plan | Sonnet | high | — | S2 | `plugin/hooks/` · `tests/tester-hooks.mjs` | [ ] |
