@@ -5464,6 +5464,80 @@ cas('P21/T16 clôture refusée tant qu\'une session reste inscrite dans .claude/
   return null;
 });
 
+// ── P22/S1 : les copies de session sont vraiment retirées ─────────────────────────────────────────────
+// Vrais worktrees (`ouvrirCopie`), état jugé sur le disque : `existsSync` du dossier ET `git branch --list` —
+// une ligne « retirée » ne prouve rien (c'est le faux succès d'avant, côté inverse).
+
+const planCopies = (prefixe, options = {}) => {
+  const cwd = planParallele(prefixe, { transformer: SANS_S3, ...options });
+  appendFileSync(join(cwd, '.gitignore'), 'node_modules/\n');
+  commitTout(cwd, 'gitignore node_modules');
+  return cwd;
+};
+const enregistrees = (cwd) => gitSortie(cwd, 'worktree', 'list', '--porcelain').split('\n').filter((l) => l.startsWith('worktree ')).map((l) => l.slice(9).replaceAll('\\', '/'));
+const estEnregistree = (cwd, dossier) => enregistrees(cwd).some((c) => c.toLowerCase() === dossier.replaceAll('\\', '/').toLowerCase());
+const remplirDossierIgnore = (copie) => {
+  for (let i = 0; i < 40; i++) {
+    mkdirSync(join(copie, 'node_modules', `pkg${i}`, 'lib'), { recursive: true });
+    writeFileSync(join(copie, 'node_modules', `pkg${i}`, 'lib', 'index.js'), 'module.exports = 1;\n');
+  }
+};
+
+cas('P22/T1 copie propre (dossier ignoré volumineux, verrou de l\'outil Agent) → retirée dossier compris, enregistrement et branche partis', () => {
+  const cwd = planCopies('workflow-p22-propre-');
+  const copie = ouvrirCopie(cwd, 'a1');
+  appliquerJson(cwd, ['--lancee', 'S1', '--agent', 'a1']);
+  travaillerDansCopie(copie, 'S1', ['T1']);
+  remplirDossierIgnore(copie);
+  git(cwd, 'worktree', 'lock', '--reason', 'claude agent agent-a1 (pid 1)', copie); // ce que pose l'outil Agent
+  const r = appliquerJson(cwd, ['--collecter', 'S1']);
+  if (r.code !== 0) return `code ${r.code} : ${r.sortie}`;
+  if (existsSync(copie)) return `le dossier ${copie} doit avoir disparu (node_modules compris) : ${JSON.stringify(r.appliques)}`;
+  if (brancheLocale(cwd, 'worktree-agent-a1')) return 'la branche worktree-agent-a1 doit être supprimée';
+  if (enregistrees(cwd).some((c) => c.endsWith('/agent-a1'))) return `l'enregistrement doit être parti : ${enregistrees(cwd)}`;
+  if (!r.appliques.some((l) => /^S1 : copie .*\/agent-a1 retirée$/.test(l))) return `ligne « retirée » attendue : ${JSON.stringify(r.appliques)}`;
+  if (!r.appliques.includes('S1 : branche worktree-agent-a1 supprimée')) return `ligne « branche supprimée » attendue : ${JSON.stringify(r.appliques)}`;
+  if (!readFileSync(join(cwd, 'src', 'a.mjs'), 'utf8').includes('// S1/T1')) return 'le commit de S1 doit être fusionné dans main';
+  if (r.appliques.some((l) => /à retirer à la main/.test(l))) return `plus jamais « à retirer à la main » : ${JSON.stringify(r.appliques)}`;
+  return null;
+});
+
+cas('P22/T1 copie avec du travail non fusionné (fichier non suivi non ignoré, fichier suivi modifié) → conservée, fichiers nommés', () => {
+  const cwd = planCopies('workflow-p22-sale-');
+  const copie = ouvrirCopie(cwd, 'a1');
+  appliquerJson(cwd, ['--lancee', 'S1', '--agent', 'a1']);
+  travaillerDansCopie(copie, 'S1', ['T1']);
+  remplirDossierIgnore(copie); // ignoré : ne compte pas
+  writeFileSync(join(copie, 'notes-locales.txt'), 'à garder\n');
+  appendFileSync(join(copie, 'src', 'a.mjs'), '// modifié après le commit\n');
+  const r = appliquerJson(cwd, ['--collecter', 'S1']);
+  if (!existsSync(join(copie, 'notes-locales.txt')) || !existsSync(join(copie, 'node_modules'))) return 'la copie doit être intacte : rien de non fusionné ne se perd';
+  const ligne = r.appliques.find((l) => /^S1 : copie .* conservée : fichiers non fusionnés/.test(l));
+  if (!ligne || !ligne.includes('notes-locales.txt') || !ligne.includes('src/a.mjs')) return `ligne nommant les deux fichiers attendue : ${JSON.stringify(r.appliques)}`;
+  if (ligne.includes('node_modules')) return `un dossier ignoré ne compte pas : ${ligne}`;
+  if (!estEnregistree(cwd, copie) || !brancheLocale(cwd, 'worktree-agent-a1')) return 'copie enregistrée et branche conservées attendues';
+  return null;
+});
+
+cas('P22/T1 git a retiré l\'enregistrement mais pas le contenu (fichier .git supprimé, prune) → dossier supprimé, branche supprimée', () => {
+  const cwd = planCopies('workflow-p22-reste-');
+  const copie = ouvrirCopie(cwd, 'a1');
+  appliquerJson(cwd, ['--lancee', 'S1', '--agent', 'a1']);
+  travaillerDansCopie(copie, 'S1', ['T1']);
+  remplirDossierIgnore(copie);
+  rmSync(join(copie, '.git'));
+  git(cwd, 'worktree', 'prune');
+  if (enregistrees(cwd).some((c) => c.endsWith('/agent-a1'))) return 'prémisse du cas : l\'enregistrement doit être parti';
+  if (!existsSync(copie)) return 'prémisse du cas : le dossier doit rester';
+  const r = appliquerJson(cwd, ['--collecter', 'S1']);
+  if (r.code !== 0) return `code ${r.code} : ${r.sortie}`;
+  if (existsSync(copie)) return `le dossier restant doit être supprimé : ${JSON.stringify(r.appliques)}`;
+  if (brancheLocale(cwd, 'worktree-agent-a1')) return `la branche doit être supprimée : ${JSON.stringify(r.appliques)}`;
+  if (!readFileSync(join(cwd, 'src', 'a.mjs'), 'utf8').includes('// S1/T1')) return 'le commit de S1 doit être fusionné dans main';
+  if (r.appliques.some((l) => /à retirer à la main/.test(l))) return `plus jamais « à retirer à la main » : ${JSON.stringify(r.appliques)}`;
+  return null;
+});
+
 // ── Contrat de lecture : première ligne `<action> — …`, sur toutes les actions rendues ci-dessus ────
 
 cas('P20/T8 contrat : chaque action rendue par les cas du moteur porte `texte`, première ligne `<action> — …` (ou nue : pousser, fini, cloturer)', () => {

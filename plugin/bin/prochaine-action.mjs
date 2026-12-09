@@ -101,9 +101,9 @@
 //   `appliques: [...]`. Une écriture ou un push qui échoue → `question` source `ecriture-echec` ; plus de
 //   gestes que la borne → `question` source `boucle-appliquer` (jamais une boucle infinie).
 
-import { readFileSync, writeFileSync, existsSync, readdirSync, rmSync, statSync, lstatSync, mkdirSync } from 'node:fs';
+import { readFileSync, writeFileSync, existsSync, readdirSync, rmSync, statSync, lstatSync, mkdirSync, realpathSync } from 'node:fs';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { join, dirname, relative, isAbsolute } from 'node:path';
+import { join, dirname, relative, isAbsolute, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { verifierPreuve } from './preuve-n0.mjs';
 import { lireIndexTexte, normaliserSimple, parseTaches, MOTIF_TACHE, cheminsDeZone, recoupementsDeZones } from './lire-index.mjs';
@@ -610,7 +610,11 @@ function champAgent(modele, effort) {
  * `git` échoue — jamais un arbre deviné. Renommage/copie (code X ou Y = R/C) : le chemin d'origine
  * (champ `-z` suivant) compte aussi. */
 function fichiersSales(pathspec = []) {
-  const sortie = gitBrut('status', '--porcelain', '-z', '--untracked-files=all', ...(pathspec.length > 0 ? ['--', ...pathspec] : []));
+  return cheminsDePorcelain(gitBrut('status', '--porcelain', '-z', '--untracked-files=all', ...(pathspec.length > 0 ? ['--', ...pathspec] : [])));
+}
+
+/** Les chemins d'une sortie `git status --porcelain -z` (voir `fichiersSales`) ; `null` si git a échoué. */
+function cheminsDePorcelain(sortie) {
   if (sortie === null) return null;
   const bruts = sortie.split('\0').filter((s) => s.length > 0);
   const fichiers = [];
@@ -1952,7 +1956,7 @@ function texteSimple(action, sortie) {
         l.push('   - point 6 : ranger le contexte (`PROJECT_BRIEF.md`, `TASKS.md`, `STATUS.md`, points N2 dans `VALIDATION.md`)');
         if (r.sales.length > 0) l.push(`   - fichiers encore non commités (à rattacher à leur session, jamais balayés dans un commit fourre-tout) : ${r.sales.join(', ')}`);
         if (r.enVol?.length > 0) l.push(`   - vague parallèle non collectée : ${r.enVol.join(', ')} encore inscrite(s) dans ${FICHIER_VAGUE_REL} — la clôture est refusée tant qu'il en reste : collecter chacune (\`node ${cheminScript()} ${nomPlan} --appliquer --collecter S<k>\`)`);
-        l.push(`   Puis rappeler : \`${action.rappel}\` — le moteur pose \`Clos : <date>\` (point 5), pousse (point 7) et rend le rapport final.`);
+        l.push(`   Puis rappeler :\`${action.rappel}\` — le moteur pose \`Clos : <date>\` (point 5), pousse (point 7) et rend le rapport final.`);
       }
       break;
     case 'validation-humaine': {
@@ -2498,15 +2502,98 @@ function inscrireLancement(sortie, id, agent) {
   return `${id} inscrite en cours dans ${FICHIER_VAGUE_REL} (agent ${agent}, branche ${branche})`;
 }
 
-/** Copies de `git worktree list --porcelain` : `[{ chemin, branche }]` (branche sans `refs/heads/`). */
+/** Copies de `git worktree list --porcelain` : `[{ chemin, branche, tete }]` (branche sans `refs/heads/`, `tete` :
+ * le commit extrait). La première est toujours le dossier principal. */
 function copiesDuDepot() {
   const copies = [];
   let courante = null;
   for (const l of (git('worktree', 'list', '--porcelain') ?? '').split('\n')) {
-    if (l.startsWith('worktree ')) { courante = { chemin: l.slice('worktree '.length), branche: null }; copies.push(courante); }
-    else if (l.startsWith('branch ') && courante) courante.branche = l.slice('branch '.length).replace(/^refs\/heads\//, '');
+    if (l.startsWith('worktree ')) { courante = { chemin: l.slice('worktree '.length).trim(), branche: null, tete: null }; copies.push(courante); }
+    else if (l.startsWith('branch ') && courante) courante.branche = l.slice('branch '.length).trim().replace(/^refs\/heads\//, '');
+    else if (l.startsWith('HEAD ') && courante) courante.tete = l.slice('HEAD '.length).trim();
   }
   return copies;
+}
+
+// ── Retrait des copies de session (P22/S1) ───────────────────────────────────────────────────────────
+// `git worktree remove` retire l'ENREGISTREMENT même quand il ne vide pas le dossier (fichiers retenus par
+// Windows, chemins longs) et refuse une copie verrouillée (l'outil Agent la verrouille : « claude agent … (pid n) »,
+// verrou qui survit à la session) : le moteur lisait un échec, écrivait « à retirer à la main » et ne réessayait
+// jamais. Ici : l'état du disque juge, pas le code de retour de git, et chaque passage reprend les restes.
+
+const RACINE_COPIES = join(RACINE, '.claude', 'worktrees');
+const affiche = (p) => String(p).replaceAll('\\', '/');
+
+/** Chemin comparable : réel s'il existe (noms courts Windows, liens), sinon résolu ; casse ignorée sous Windows. */
+function cheminComparable(p) {
+  let r;
+  try { r = realpathSync(p); } catch { r = resolve(p); }
+  return process.platform === 'win32' ? r.toLowerCase() : r;
+}
+const memeChemin = (a, b) => cheminComparable(a) === cheminComparable(b);
+
+/** Suppression d'un dossier, avec essais (un fichier retenu se libère parfois quelques secondes plus tard). */
+const supprimerArbre = (chemin) => rmSync(chemin, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+const brefErreur = (e) => `${e?.code ? `${e.code} : ` : ''}${String(e?.message ?? e)}`.replace(/\s+/g, ' ').trim().slice(0, 200);
+
+/** Fichiers que git compterait comme du travail dans la copie : suivis modifiés ou non suivis non ignorés (les
+ * fichiers ignorés, dont `node_modules`, ne comptent pas). Le journal des modèles et le cache `.claude/n0/` sont
+ * écrits par le workflow lui-même, jamais du travail de la session. `null` : git n'a pas pu répondre. */
+function fichiersAPerdre(chemin) {
+  const fichiers = cheminsDePorcelain(gitBrut('-C', chemin, 'status', '--porcelain', '-z', '--untracked-files=all'));
+  return fichiers === null ? null : fichiers.filter((f) => f !== JOURNAL_MODELES && !f.startsWith('.claude/n0/'));
+}
+
+/** Retire la copie `chemin` (dossier compris) puis supprime sa branche `branche` (fusionnée : la garder ne protège
+ * rien et c'est elle qui s'accumule). `chemin` : `null` si git ne connaît plus la copie. Rien de non fusionné ne se
+ * perd : une copie qui porte du travail (`fichiersAPerdre`) est conservée et ses fichiers nommés. Un dossier que git
+ * ne connaît plus (reste d'un retrait partiel) est supprimé, sauf s'il contient un `.git`. Rend `{ retiree, lignes }`
+ * — `retiree` : le dossier n'existe plus (l'état du disque, pas le code de retour de git). */
+function retirerCopie(chemin, branche) {
+  const lignes = [];
+  const nom = chemin ? affiche(chemin) : null;
+  const enregistree = () => chemin !== null && copiesDuDepot().some((c) => memeChemin(c.chemin, chemin));
+  const existait = chemin !== null && existsSync(chemin);
+  const etaitEnregistree = existait && enregistree();
+  let raison = null;
+  let tentee = false;
+  if (etaitEnregistree) {
+    const aPerdre = fichiersAPerdre(chemin);
+    if (aPerdre === null || aPerdre.length > 0) {
+      lignes.push(`copie ${nom} conservée : ${aPerdre === null ? "état illisible (`git status` a échoué)" : `fichiers non fusionnés (${aPerdre.join(', ')})`}`);
+      return { retiree: false, lignes };
+    }
+    tentee = true;
+    // Deux `--force` : le second passe un verrou (l'outil Agent verrouille la copie de sa session).
+    try { gitStrict(['worktree', 'remove', '--force', '--force', chemin]); } catch (e) {
+      if (!(e instanceof EchecEcriture)) throw e;
+      raison = e.detail;
+    }
+  } else if (existait) {
+    // Dossier que git ne connaît plus : un reste. Sauf s'il contient encore un `.git` (copie complète non
+    // enregistrée) — rien ne dit qu'elle est sans travail : conservé, nommé, laissé à l'utilisateur.
+    if (existsSync(join(chemin, '.git'))) lignes.push(`dossier ${nom} contient encore un .git (copie complète non enregistrée) — conservé : à examiner, puis à retirer à la main`);
+    else tentee = true;
+  }
+  // Git a retiré l'enregistrement sans toujours vider le dossier : le reste est celui d'une copie propre.
+  if (tentee && existsSync(chemin)) {
+    try { supprimerArbre(chemin); } catch (e) { raison = brefErreur(e); }
+  }
+  if (chemin) gitBrut('worktree', 'prune');
+  const dossierRestant = chemin !== null && existsSync(chemin);
+  if (dossierRestant && tentee) lignes.push(`dossier ${nom} non vidé (${raison ?? 'cause inconnue'}) — repris au prochain passage`);
+  else if (existait && !dossierRestant) lignes.push(etaitEnregistree ? `copie ${nom} retirée` : `dossier résiduel ${nom} retiré`);
+  // La branche suit l'enregistrement, pas le dossier.
+  if (branche && !enregistree()) {
+    try {
+      gitStrict(['branch', '-d', branche]);
+      lignes.push(`branche ${branche} supprimée`);
+    } catch (e) {
+      if (!(e instanceof EchecEcriture)) throw e;
+      lignes.push(`branche ${branche} conservée (${e.detail})`);
+    }
+  }
+  return { retiree: !dossierRestant, lignes };
 }
 
 const brancheExiste = (b) => Boolean(b) && git('rev-parse', '--verify', '--quiet', `refs/heads/${b}`) !== null;
@@ -2526,8 +2613,9 @@ function brancheDeSession(id, inscription, agent) {
 /** Fusionne la branche d'une session dans la branche courante (`main`) : `merge --no-ff`, message `Fusion
  * P<n>/S<k>` dont la ligne `Plan:` n'a PAS de barre finale (sonde P21/S5 M1 : `Plan: P<n>/S<k>/` dans le message
  * de fusion rend la preuve N0 illisible). Conflit → `merge --abort`, copie et branche conservées, conflit noté
- * dans l'inscription : `{ conflit: [fichiers] }`. Sinon retire la copie et la branche (jamais de force : une copie
- * encore modifiée est conservée, et le dit), désinscrit. Rend `{ lignes, conflit }`. */
+ * dans l'inscription : `{ conflit: [fichiers] }`. Sinon retire la copie dossier compris et supprime la branche
+ * (`retirerCopie` : une copie qui porte du travail non fusionné est conservée, fichiers nommés), désinscrit.
+ * Rend `{ lignes, conflit }`. */
 function fusionnerSession(id, agent) {
   const v = vaguePourEcrire(`fusion de ${id}`);
   const inscription = v.sessions[id] ?? null;
@@ -2554,27 +2642,12 @@ function fusionnerSession(id, agent) {
     } else {
       lignes.push(`${id} : ${branche} n'a aucun commit à fusionner`);
     }
+    // Git ne connaît plus la copie (enregistrement retiré, dossier resté) : le dossier de l'outil Agent est
+    // `.claude/worktrees/agent-<id>` pour la branche `worktree-agent-<id>`.
     const copie = copiesDuDepot().find((c) => c.branche === branche);
-    let retiree = !copie;
-    if (copie) {
-      try {
-        gitStrict(['worktree', 'remove', copie.chemin]);
-        retiree = true;
-        lignes.push(`${id} : copie ${copie.chemin.replaceAll('\\', '/')} retirée`);
-      } catch (e) {
-        if (!(e instanceof EchecEcriture)) throw e;
-        lignes.push(`${id} : copie ${copie.chemin.replaceAll('\\', '/')} conservée (${e.detail}) — à retirer à la main`);
-      }
-    }
-    if (retiree) {
-      try {
-        gitStrict(['branch', '-d', branche]);
-        lignes.push(`${id} : branche ${branche} supprimée`);
-      } catch (e) {
-        if (!(e instanceof EchecEcriture)) throw e;
-        lignes.push(`${id} : branche ${branche} conservée (${e.detail})`);
-      }
-    }
+    const conventionnel = /^worktree-(agent-.+)$/.exec(branche)?.[1];
+    const chemin = copie?.chemin ?? (conventionnel ? join(RACINE_COPIES, conventionnel) : null);
+    for (const l of retirerCopie(chemin, branche).lignes) lignes.push(`${id} : ${l}`);
   }
   delete v.sessions[id];
   ecrireVagueEnCours(v);
