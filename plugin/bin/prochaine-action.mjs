@@ -25,6 +25,26 @@
 //        enregistrée qui n'est pas celle d'une session déjà fusionnée (une session en vol y travaille).
 //        Le même balayage tourne à chaque `--collecter`, à l'action `cloturer` et à `--cloture-faite` ; tant
 //        qu'un dossier reste, `--cloture-faite` rend la question `copies-restantes` au lieu de `fini`.
+//   node plugin/bin/prochaine-action.mjs --suivi-commun [--json] → geste autonome, lecture seule (P22/S3/T5) :
+//        `ecrire` ou `reporter` (+ motif). `reporter` sur une branche `plan/P<n>`, et dans tout dossier du dépôt tant
+//        qu'une copie de plan existe (`git worktree list`) : `TASKS.md`, `STATUS.md`, `VALIDATION.md`,
+//        `PROJECT_BRIEF.md`, version et `CHANGELOG.md` s'écrivent à la clôture de chaque plan. La consigne part aussi
+//        dans l'annonce de `lancer` (champ `suiviCommun`) et dans le prompt d'une session de vague parallèle.
+//
+// PLANS EN PARALLÈLE (P22/S3) — une copie par plan, dossier frère `<parent>/<nom du dossier>-P<n>`, branche `plan/P<n>` :
+//   - registre `.claude/plan-en-cours.json` (non suivi, exclu par `.git/info/exclude`) : liste `{ plan, depuis }`
+//     des plans commencés dans CE dossier, écrite au premier `lancer` sous `--appliquer`, entrée retirée à `Clos :` ;
+//   - avant toute décision : dossier copie d'un AUTRE plan → question `mauvaise-copie` ; plan qui a une copie ou une
+//     branche `plan/P<n>` (locale ou `origin/`) → action `ouvrir-copie` (sous `--appliquer`, la création est d'abord
+//     reprise là où elle s'est arrêtée) — jamais d'exécution ici d'un plan qui a sa copie ;
+//   - premier `lancer` d'un plan alors qu'un autre est commencé ici (registre, ou commits `Plan: P<a>/` d'un plan non
+//     clos aux sessions non cochées) → question `second-plan` (`copie`, puis `ici`), une fois par plan :
+//     `--appliquer --reponse-second-plan ici` garde la réponse dans le registre ; `… copie` crée la copie, chaque
+//     étape seulement si son effet manque (fetch, branche depuis `origin/main`, worktree, `push -u`, fichiers locaux :
+//     `.claude/settings.local.json` et la liste `copier` de `.claude/copie-plan.json`), puis rend `ouvrir-copie`.
+//     `.git` du dossier principal en fichier (ou dépôt source sans `settings.local.json`) : seule l'option `ici` ;
+//   - dans la copie : le plan se déroule comme dans le dossier principal, poussé vers `origin/plan/P<n>` (jamais vers
+//     `main` avant la clôture) ; vagues `Parallèle : oui` en série (motif « copie de plan »), sans `--lancee`.
 //
 // LECTURE SEULE (sauf `--appliquer`). L'état se dérive de deux sources, et d'elles seules :
 //   - l'ARBRE DE TRAVAIL (commité ou non — le code lit le disque, pour de bonnes raisons : rapport
@@ -41,6 +61,10 @@
 // annonce de vague (`lancer`), question avec ses options et « reste lançable » calculé (`question`),
 // rapport tiré du disque (`fini`), une phrase pour les autres. Sa première ligne est celle d'avant
 // (`<action> — …` ; `pousser`, `fini`, `cloturer` nus) : c'est ce que lisent `noter.mjs` et les mods.
+// Action `ouvrir-copie` (P22/S3/T4) : `{ plan, dossier, branche, manquants | aRecreer, depotSource? }` — le plan
+// s'exécute dans `dossier` ; le texte dit d'y ouvrir la conversation et d'y lancer `/orchestrer-plan P<n>`, et ce qui
+// reste à la charge de l'utilisateur (dépendances, fichiers hors git absents de la copie). Le moteur n'ouvre jamais
+// de conversation lui-même (WORKFLOW.md §9c).
 // Avec --json, l'objet (champ `texte` compris) ; sans --json, le `texte`, puis — pour la skill qui
 // lit encore les champs — une ligne `— données de l'action …` et les champs de l'action. Code 0
 // si l'index a pu être lu (quel que soit l'état des sessions qu'il décrit), 2 si l'index est
@@ -109,9 +133,9 @@
 //   `appliques: [...]`. Une écriture ou un push qui échoue → `question` source `ecriture-echec` ; plus de
 //   gestes que la borne → `question` source `boucle-appliquer` (jamais une boucle infinie).
 
-import { readFileSync, writeFileSync, existsSync, readdirSync, rmSync, statSync, lstatSync, mkdirSync, realpathSync } from 'node:fs';
+import { readFileSync, writeFileSync, existsSync, readdirSync, rmSync, statSync, lstatSync, mkdirSync, realpathSync, cpSync, appendFileSync } from 'node:fs';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { join, dirname, relative, isAbsolute, resolve, sep } from 'node:path';
+import { join, dirname, relative, isAbsolute, resolve, sep, basename } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { verifierPreuve } from './preuve-n0.mjs';
 import { lireIndexTexte, normaliserSimple, parseTaches, MOTIF_TACHE, cheminsDeZone, recoupementsDeZones } from './lire-index.mjs';
@@ -126,12 +150,18 @@ const json = args.includes('--json');
 const appliquer = args.includes('--appliquer') && !etat;
 // Geste autonome (P22/S1/T2) : balaie les restes de copies de session, sans numéro de plan, sans commit.
 const optRetirerCopies = args.includes('--retirer-copies');
+// Geste autonome (P22/S3/T5) : le suivi commun s'écrit-il maintenant (`ecrire`) ou à la clôture (`reporter`) ?
+const optSuiviCommun = args.includes('--suivi-commun');
 
 if (optRetirerCopies && args.length > 1) {
   console.error('prochaine-action: --retirer-copies s\'utilise seul, sans numéro de plan ni autre option');
   process.exit(2);
 }
-if (!plan && !optRetirerCopies) {
+if (optSuiviCommun && args.some((a) => a !== '--suivi-commun' && a !== '--json')) {
+  console.error('prochaine-action: --suivi-commun s\'utilise seul (ou avec --json), sans numéro de plan ni autre option');
+  process.exit(2);
+}
+if (!plan && !optRetirerCopies && !optSuiviCommun) {
   console.error('prochaine-action: indiquer un plan (ex. P6)');
   process.exit(2);
 }
@@ -161,9 +191,12 @@ const optClotureFaite = args.includes('--cloture-faite');
 const optLancee = valeursOption('--lancee', 1)?.[0] ?? null;
 const optCollecter = valeursOption('--collecter', 1)?.[0] ?? null;
 const optRelancerEnSerie = valeursOption('--relancer-en-serie', 1)?.[0] ?? null;
-if (!appliquer && (optPremisse || optInterruption || optAgent || optValiderVague || optToursMax || optLeverBloquant || optClotureFaite || optLancee || optCollecter || optRelancerEnSerie)) {
-  erreurUsage('--premisse, --interruption, --agent, --valider-vague, --lever-bloquant, --lancee, --collecter, --relancer-en-serie, --tours-max et --cloture-faite demandent --appliquer');
+// Second plan (P22/S3/T4) : la réponse à la question `second-plan` — `copie` crée la copie du plan, `ici` est gardée.
+const optReponseSecondPlan = valeursOption('--reponse-second-plan', 1)?.[0] ?? null;
+if (!appliquer && (optPremisse || optInterruption || optAgent || optValiderVague || optToursMax || optLeverBloquant || optClotureFaite || optLancee || optCollecter || optRelancerEnSerie || optReponseSecondPlan)) {
+  erreurUsage('--premisse, --interruption, --agent, --valider-vague, --lever-bloquant, --lancee, --collecter, --relancer-en-serie, --reponse-second-plan, --tours-max et --cloture-faite demandent --appliquer');
 }
+if (optReponseSecondPlan !== null && !['ici', 'copie'].includes(optReponseSecondPlan)) erreurUsage(`--reponse-second-plan attend ici ou copie, reçu "${optReponseSecondPlan}"`);
 if (optLeverBloquant && !/^S\d+$/.test(optLeverBloquant[0])) erreurUsage(`--lever-bloquant attend S<k> puis le chemin d'une décision, reçu "${optLeverBloquant[0]}"`);
 if (optPremisse && !VERDICTS_PREMISSE.some((v) => normaliserSimple(optPremisse[0]).startsWith(v))) {
   erreurUsage(`--premisse : verdict "${optPremisse[0]}" inconnu (refutee, confirmee ou indecidable attendus)`);
@@ -200,6 +233,19 @@ function gitBrut(...a) {
 
 function git(...a) {
   return gitBrut(...a)?.trim() ?? null;
+}
+
+// ── Branche de plan (P22/S3) : `plan/P<n>`, celle d'une copie de plan ─────────────────────────────────
+function brancheDuPlan(p) { return `plan/${p}`; }
+/** `P<n>` si `b` est une branche de plan, sinon `null`. */
+function planDeLaBranche(b) { return /^plan\/(P\d+)$/.exec(b ?? '')?.[1] ?? null; }
+/** Branche extraite dans le dossier courant (`null` : tête détachée ou git en échec). */
+function brancheCourante() { return git('symbolic-ref', '--quiet', '--short', 'HEAD'); }
+function refExiste(ref) { return git('rev-parse', '--verify', '--quiet', ref) !== null; }
+function distantOrigin() { return git('remote', 'get-url', 'origin') !== null; }
+/** Le `.git` de `dossier` est-il un dossier ? Un fichier : copie liée (worktree) ou dossier Git déplacé. */
+function estDossierGit(dossier) {
+  try { return lstatSync(join(dossier, '.git')).isDirectory(); } catch { return false; }
 }
 
 // `racineDepot` : celle de `plugin/hooks/lib.mjs` (bin/ et hooks/ sont vendorés côte à côte,
@@ -242,6 +288,21 @@ function arbreTrackedSale() {
 }
 
 function etatAmont() {
+  // Copie de plan (P22/S3/T5) : la branche `plan/P<n>` se compare à `origin/plan/P<n>`, quel que soit l'amont
+  // configuré — une copie recréée ou jamais poussée suivrait `origin/main` (sonde P22/S2 M3), et le moteur la
+  // croirait en avance sur `main`. Pas encore poussée : ce qu'aucune branche distante ne contient est à pousser.
+  const brancheDePlan = brancheCourante();
+  if (planDeLaBranche(brancheDePlan)) {
+    if (!distantOrigin()) return null;
+    const distante = `origin/${brancheDePlan}`;
+    if (!refExiste(`refs/remotes/${distante}`)) {
+      const avance = Number(git('rev-list', '--count', 'HEAD', '--not', '--remotes') ?? 0);
+      return Number.isFinite(avance) ? { amont: distante, retard: 0, avance } : null;
+    }
+    const c = git('rev-list', '--left-right', '--count', `${distante}...HEAD`);
+    const [retard, avance] = (c ?? '').split(/\s+/).map(Number);
+    return Number.isFinite(retard) && Number.isFinite(avance) ? { amont: distante, retard, avance } : null;
+  }
   const amont = git('rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{upstream}');
   if (!amont) return null;
   const comptes = git('rev-list', '--left-right', '--count', `${amont}...HEAD`);
@@ -696,7 +757,8 @@ function n0HorsZone(zone, fichiers) {
 /** Avant un `lancer` : croise l'arbre non commité avec la zone de chaque session à lancer. `null` si
  * rien à signaler (l'appelant rend `lancer`) ; sinon la `question` à rendre à sa place. */
 function arreteSurArbreSale(aLancer, plan) {
-  const sales = fichiersSales();
+  // Le registre des plans commencés (P22/S3/T4) est écrit par le moteur, jamais du travail en cours.
+  const sales = fichiersSales()?.filter((f) => f !== FICHIER_PLANS_REL) ?? null;
   if (sales === null) {
     return {
       action: 'question',
@@ -943,6 +1005,9 @@ function promptRepriseApresQuestion(id, cheminQuestion) {
 
 const FICHIER_VAGUE_REL = '.claude/vague-en-cours.json';
 const FICHIER_VAGUE = join(RACINE, '.claude', 'vague-en-cours.json');
+// Registre des plans commencés dans CE dossier (P22/S3/T4) : non suivi, exclu par `.git/info/exclude`.
+const FICHIER_PLANS_REL = '.claude/plan-en-cours.json';
+const FICHIER_PLANS = join(RACINE, '.claude', 'plan-en-cours.json');
 
 /** Le fichier de la vague en vol : `null` s'il n'existe pas ; un fichier illisible n'est jamais deviné vide
  * (il ferait relancer des sessions qui tournent) — l'appelant rend une erreur nommée. */
@@ -973,12 +1038,20 @@ const vagueDuPlan = (v) => (v && !v.erreur && v.plan === plan ? v : null);
 /** Nom de branche de la copie d'un agent (sonde du cadrage de P21 : `worktree-agent-<id>`). */
 const brancheDeLAgent = (agent) => (/^worktree-/.test(agent) ? agent : `worktree-agent-${agent.replace(/^agent-/, '')}`);
 
-/** Le `.git` à la racine du dépôt est-il un dossier ? Un fichier (`gitdir: …`, dépôt à `.git` déplacé) : l'outil
- * `Agent` refuse la copie isolée (constat du cadrage de P21), nos hooks y refuseraient tout commit. */
+/** Le `.git` à la racine du dépôt — ET dans le dossier courant (P22/S3/T5) — est-il un dossier ? Un fichier
+ * (`gitdir: …`, dépôt à `.git` déplacé, ou copie liée) : l'outil `Agent` refuse la copie isolée (constat du
+ * cadrage de P21), nos hooks y refuseraient tout commit. Depuis une copie de plan, `racineDepot()` rend le
+ * dossier principal (sonde P22/S2 M1) : tester lui seul ferait croire possible une vague parallèle. */
 function gitEnDossier() {
   const racine = racineDepot();
   if (!racine) return false;
-  try { return lstatSync(join(racine, '.git')).isDirectory(); } catch { return false; }
+  return estDossierGit(racine) && estDossierGit(RACINE);
+}
+
+/** Le dossier courant est-il une copie liée (worktree) d'un dépôt dont le dossier principal est ailleurs ? */
+function dansUneCopieLiee() {
+  const racine = racineDepot();
+  return Boolean(racine) && !estDossierGit(RACINE) && cheminComparable(racine) !== cheminComparable(RACINE);
 }
 
 /** Le motif qui fait repasser une vague d'un plan `Parallèle : oui` en série, ou `null` (lancer en parallèle).
@@ -986,6 +1059,13 @@ function gitEnDossier() {
 function motifSerie(sortie, aLancer) {
   // (c) Défensif : `prochaineAction` rend déjà la question `racine-introuvable` avant tout `lancer`.
   if (sortie.depot.racineIntrouvable) return 'racine du dépôt introuvable : aucune copie isolée ne peut être vérifiée';
+  // Copie de plan (P22/S3/T5) : l'outil Agent n'ouvre pas de copie isolée depuis une copie (`.git` en fichier) —
+  // la vague y tourne en série, et le conseil `rapatrier-git` (dossier Git déplacé) n'a pas lieu d'être.
+  if (dansUneCopieLiee()) {
+    return planDeLaBranche(brancheCourante())
+      ? "copie de plan : les sessions d'une vague y tournent une à la fois"
+      : "copie liée du dépôt (worktree) : les sessions d'une vague y tournent une à la fois";
+  }
   if (!gitEnDossier()) {
     const racine = (racineDepot() ?? RACINE).replaceAll('\\', '/');
     return `le \`.git\` de ce dépôt est un fichier (dossier Git déplacé) : l'outil Agent refuse d'y ouvrir une copie isolée — lance \`node ${dirname(cheminScript())}/rapatrier-git.mjs --appliquer ${racine}\`, puis relance le moteur`;
@@ -1002,11 +1082,13 @@ function motifSerie(sortie, aLancer) {
 /** Le prompt d'une session lancée dans sa copie isolée : la même forme que le prompt de session de
  * l'orchestrateur, sauf ce qui tient à la copie — ni coche, ni `STATUS.md`, ni `TASKS.md`, ni push : c'est ce qui
  * évite les conflits de fusion sur les lignes voisines de l'index (sonde P21/S5 M2). */
-function promptSessionParallele(id) {
+function promptSessionParallele(id, suivi = null) {
   return [
     `Lis ${cheminExecutant()} en entier avant ton premier geste : il porte les invariants de lancement.`,
     `Ouvre plans/${plan}/${id}.md et exécute-le. Tu travailles dans une copie isolée du dépôt (worktree, sur ta propre branche), ouverte pour toi : n'en ouvre pas d'autre, et committe sur cette branche — le moteur la fusionne dans \`main\` à la collecte.`,
     `Ne coche pas l'index (plans/${plan}/index.md), ne touche ni \`STATUS.md\` ni \`TASKS.md\` : le moteur le fait à la collecte. Ne pousse pas : le moteur pousse après la fusion.`,
+    // Une copie de plan existe dans le dépôt (P22/S3/T5) : le suivi commun attend la clôture de chaque plan.
+    ...(suivi?.decision === 'reporter' ? [consigneSuiviReporte(suivi.motif)] : []),
     "Mode orchestré : `/fin-de-tache`, section Mode orchestré — ta dernière ligne est `VERDICT:`. Tu es orchestrée : si l'outil Agent n'est pas disponible dans ton bac à sable, saute la relecture de session (je la lance moi-même).",
     CONSIGNE_AGENTS,
     CONSIGNE_SANS_AUTORISATION,
@@ -1234,8 +1316,15 @@ function prochaineAction(sortie) {
       if (aLancer.length === 0) continue;
       const effortInvalide = aLancer.find((s) => !EFFORTS_LANCABLES.includes(s.effort));
       if (effortInvalide) return questionEffortInvalide(effortInvalide);
+      // Second plan (P22/S3/T4) : un autre plan est commencé dans ce dossier et celui-ci n'y a jamais été lancé —
+      // la question vient avant l'arbre sale, qui est peut-être celui de l'autre plan (une copie ne le verrait pas).
+      const questionSecond = questionSecondPlan(sortie);
+      if (questionSecond) return questionSecond;
       const questionArbre = arreteSurArbreSale(aLancer, sortie.plan);
       if (questionArbre) return questionArbre;
+      // Suivi commun (P22/S3/T5) : reporté tant qu'une copie de plan existe — la consigne part avec le lancement.
+      const suivi = suiviCommun();
+      const champSuivi = suivi.decision === 'reporter' ? { suiviCommun: suivi } : {};
       // Le mot `pastille` d'une ligne « en clair » : lu, ignoré, signalé (P20/S6) — lancée comme les autres.
       const pastilles = aLancer.filter((s) => s.pastille).map((s) => s.session);
       const avertissementPastille = pastilles.length > 0
@@ -1253,6 +1342,7 @@ function prochaineAction(sortie) {
             parallele: false,
             motifSerie: motif,
             sessions: [{ session: s.session, modele: s.modele, effort: s.effort, ...champAgent(s.modele, s.effort) }],
+            ...champSuivi,
             ...avertissementPastille,
           };
         }
@@ -1263,8 +1353,9 @@ function prochaineAction(sortie) {
           sessions: aLancer.map((s) => {
             const champ = champAgent(s.modele, s.effort);
             if (champ.agent) champ.agent = { ...champ.agent, isolation: 'worktree' };
-            return { session: s.session, modele: s.modele, effort: s.effort, ...champ, prompt: promptSessionParallele(s.session) };
+            return { session: s.session, modele: s.modele, effort: s.effort, ...champ, prompt: promptSessionParallele(s.session, suivi) };
           }),
+          ...champSuivi,
           ...avertissementPastille,
         };
       }
@@ -1277,6 +1368,7 @@ function prochaineAction(sortie) {
           effort: s.effort,
           ...champAgent(s.modele, s.effort),
         })),
+        ...champSuivi,
         ...(pastilles.length > 0
           ? { avertissement: `${pastilles.join(', ')} : marque « pastille » héritée, ignorée — lancée en sous-agent comme les autres` }
           : {}),
@@ -1370,6 +1462,8 @@ function premiereLigne(action) {
       return `validation-humaine — vague ${action.vague}`;
     case 'attendre':
       return `attendre — vague ${action.vague} : ${action.sessions.map((s) => s.session).join(', ')}`;
+    case 'ouvrir-copie':
+      return `ouvrir-copie — ${action.plan} : ${action.dossier}`;
     case 'question':
       return `question — ${action.motif}`;
     default: // pousser, fini, cloturer : une ligne nue, comme avant
@@ -1449,6 +1543,10 @@ function texteLancer(action, sortie, prose) {
   } else if (action.parallele === false) {
     out.push(`   En série (plan \`Parallèle : oui\`) : ${action.motifSerie}.`);
   }
+  // Une copie de plan existe dans le dépôt (P22/S3/T5) : un dépôt sans copie garde l'annonce d'avant, mot pour mot.
+  if (action.suiviCommun?.decision === 'reporter') {
+    out.push(`   ${consigneSuiviReporte(action.suiviCommun.motif, { sessions: true })}`);
+  }
   for (const { session: id } of action.sessions) {
     const s = sessionDe(sortie, id);
     const clair = proseVague?.enClair[id];
@@ -1515,7 +1613,7 @@ const ARBRE_SALE_ZONE = [
 
 /** Sources dont la question vise le plan entier, pas une session : rien ne reste lançable sans
  * décider, et l'en-tête de la question ne porte pas de `S<k>`. */
-const SOURCES_PLAN = ['rebase', 'autostash', 'racine-introuvable', 'historique-partiel', 'session-hors-vague', 'boucle-appliquer', 'ecriture-echec', 'copies-restantes'];
+const SOURCES_PLAN = ['rebase', 'autostash', 'racine-introuvable', 'historique-partiel', 'session-hors-vague', 'boucle-appliquer', 'ecriture-echec', 'copies-restantes', 'second-plan', 'mauvaise-copie'];
 
 /** `{ question, options, graines, rapport }` pour une `question` du moteur, ou `null` si la source est
  * inconnue (l'appelant rend alors l'option unique « mettre à jour le workflow »). `options` : listes
@@ -1550,6 +1648,37 @@ function definirQuestion(action, sortie) {
         graines: [],
       };
     }
+    case 'second-plan': {
+      // P22/S3/T4 : posée une fois par plan — `ici` est gardée dans `.claude/plan-en-cours.json`.
+      const autres = (o.autres ?? []).join(', ');
+      const ici = `Ici, à côté de ${autres} : \`node ${cheminScript()} ${plan} --appliquer --reponse-second-plan ici\` — réponse gardée, la question ne revient plus pour ${plan} ; les deux plans partagent ce dossier, son contrôle N0 et ses pushs — débloque ${plan}`;
+      if (o.copieImpossible) {
+        return {
+          question: `${autres} est déjà commencé dans ce dossier et une copie de ${plan} n'est pas possible ici : lancer ${plan} à côté ?`,
+          contexte: [o.copieImpossible],
+          options: [ici],
+          graines: [],
+        };
+      }
+      return {
+        question: `Un autre plan est commencé dans ce dossier (${autres}) : où exécuter ${plan} ?`,
+        options: [
+          `Dans une copie : \`node ${cheminScript()} ${plan} --appliquer --reponse-second-plan copie\` — le moteur crée ${o.dossier} (branche plan/${plan}, poussée) et te dit d'y ouvrir la conversation ; ${autres} continue ici sans voir les fichiers de ${plan} — débloque ${plan}`,
+          ici,
+        ],
+        graines: [],
+      };
+    }
+    case 'mauvaise-copie':
+      // P22/S3/T5 : une copie de plan ne déroule que son plan.
+      return {
+        question: `Ce dossier est la copie de ${o.planCopie} : où exécuter ${plan} ?`,
+        options: [
+          `Ouvrir la conversation de ${plan} dans le dossier principal (\`${o.principal}\`), puis y lancer \`/orchestrer-plan ${plan}\` — débloque ${plan}`,
+          `Continuer ${o.planCopie} dans ce dossier : \`/orchestrer-plan ${o.planCopie}\` — ${plan} attend`,
+        ],
+        graines: [],
+      };
     case 'ecriture-echec':
       return {
         question: `Une écriture du moteur a échoué (${o.geste}) : que fait-on ?`,
@@ -1960,6 +2089,23 @@ function texteSimple(action, sortie) {
       }
       break;
     }
+    case 'ouvrir-copie': {
+      // P22/S3/T4 : le moteur ne lance jamais de session dans la copie (WORKFLOW.md §9c) — il dit où l'ouvrir.
+      l.push(`   ${action.plan} s'exécute dans \`${action.dossier}\` : ouvre la conversation dans ce dossier.`);
+      if (action.aRecreer) {
+        l.push(`   La branche ${action.branche} existe, mais sa copie n'est pas sur ce poste : \`node ${cheminScript()} ${action.plan} --appliquer\` la recrée (branche, dossier, push, fichiers locaux), puis ouvre la conversation dans ce dossier.`);
+      }
+      l.push(`   Puis y lancer \`/orchestrer-plan ${action.plan}\` : le plan avance sur la branche ${action.branche}, poussée à chaque session, et se fusionne dans \`main\` à sa clôture.`);
+      l.push("   Le moteur n'ouvre aucune conversation à ta place : rien ne tourne dans la copie tant que tu ne l'y as pas ouverte.");
+      if (action.manquants) {
+        l.push('   Reste à ta charge dans la copie : réinstaller les dépendances du projet (elles ne sont pas copiées),');
+        l.push(`   et fournir les fichiers hors git absents de la copie (ou les lister dans \`.claude/copie-plan.json\`, le moteur les copie) : ${action.manquants.length > 0 ? action.manquants.join(', ') : 'aucun'}.`);
+      }
+      if (action.depotSource) {
+        l.push('   Dépôt source : les hooks et les skills du workflow viennent du dossier principal (plugin chargé par un chemin absolu, `.claude/settings.local.json`) — un changement de `plugin/` dans la copie n\'agit pas sur sa propre conversation ; N0, lui, teste le `plugin/` de la copie.');
+      }
+      break;
+    }
     case 'relire':
       l.push(`   Relecture de ${action.sessions.map((s) => `${s.session} (effort ${s.effort}${s.reprise ? ', reprise' : ''})`).join(', ')}.`);
       for (const s of action.sessions.filter((x) => x.sensibles?.length > 0)) {
@@ -2103,6 +2249,10 @@ function assembler() {
   const fichierVague = lireVagueEnCours();
   if (fichierVague?.erreur) return { erreur: fichierVague.erreur };
   const vagueEnCours = vagueDuPlan(fichierVague);
+  // Registre des plans commencés (P22/S3/T4) : illisible → erreur nommée, jamais deviné vide (la question du second
+  // plan serait posée à tort, ou pas posée).
+  const registre = lirePlansEnCours();
+  if (registre.erreur) return { erreur: registre.erreur };
 
   const refs = refsCommitees();
   for (const s of index.sessions) {
@@ -2515,6 +2665,9 @@ function inscrireLancement(sortie, id, agent) {
   const s = sortie.sessions.find((x) => x.session === id);
   if (!s) erreurUsage(`--lancee : ${id} absente de plans/${plan}/index.md`);
   if (!sortie.parallele) erreurUsage(`--lancee : le plan ${plan} n'est pas \`Parallèle : oui\` — ses sessions se lancent dans l'arbre courant, sans inscription`);
+  // Copie liée (P22/S3/T5) : jamais de vague parallèle, donc jamais de `.claude/vague-en-cours.json` — un fichier
+  // non suivi présent à la génération d'une preuve N0 la rend invalide (sonde P22/S2 M2.7).
+  if (dansUneCopieLiee()) erreurUsage(`--lancee : ce dossier est une copie liée du dépôt (${brancheCourante() ?? 'tête détachée'}) — les sessions d'une vague y tournent une à la fois, sans inscription`);
   const v = vaguePourEcrire('--lancee');
   const branche = brancheDeLAgent(agent);
   const deja = v.sessions[id];
@@ -2930,8 +3083,15 @@ function lancerN0(id) {
  * `EchecEcriture`. `--autostash` : un fichier suivi modifié que `arbreTrackedSale` laisse passer (le journal
  * des modèles, suivi dans certains projets) ferait refuser `pull --rebase` (P21/S1/T4). */
 function pousser() {
+  // Copie de plan (P22/S3/T5) : la branche `plan/P<n>` se récupère et se pousse vers `origin/plan/P<n>`, nommée —
+  // jamais un `git push` nu, qui suivrait l'amont configuré (`origin/main` pour une copie jamais poussée, M3) : la
+  // branche du plan n'atteint `main` qu'à la clôture (S5).
+  const brancheDePlan = planDeLaBranche(brancheCourante()) ? brancheCourante() : null;
+  const recuperer = brancheDePlan
+    ? (refExiste(`refs/remotes/origin/${brancheDePlan}`) ? ['pull', '--rebase', '--autostash', 'origin', brancheDePlan] : null)
+    : ['pull', '--rebase', '--autostash'];
   try {
-    gitStrict(['pull', '--rebase', '--autostash'], DELAI_RESEAU_MS);
+    if (recuperer) gitStrict(recuperer, DELAI_RESEAU_MS);
   } catch (e) {
     if (e instanceof EchecEcriture && rebaseEnCours()) {
       gitBrut('rebase', '--abort');
@@ -2953,7 +3113,7 @@ function pousser() {
       options: { source: 'autostash', fichiers: conflits },
     };
   }
-  gitStrict(['push'], DELAI_RESEAU_MS);
+  gitStrict(brancheDePlan ? ['push', '-u', 'origin', `${brancheDePlan}:${brancheDePlan}`] : ['push'], DELAI_RESEAU_MS);
   return null;
 }
 
@@ -2962,7 +3122,7 @@ function resteDeCloture(sortie) {
   const revues = sortie.sessions.map((s) => `plans/${plan}/${s.session}.revue.md`).filter((p) => existsSync(join(RACINE, p)));
   const bloquants = sortie.sessions.filter((s) => s.bloquantNonTrie).map((s) => s.session);
   const brut = fichiersSales();
-  const sales = brut === null ? ["arbre invérifiable (`git status` a échoué)"] : brut.filter((f) => !f.startsWith('.claude/n0/') && f !== FICHIER_VAGUE_REL);
+  const sales = brut === null ? ["arbre invérifiable (`git status` a échoué)"] : brut.filter((f) => !f.startsWith('.claude/n0/') && f !== FICHIER_VAGUE_REL && f !== FICHIER_PLANS_REL);
   // Vague parallèle (P21/S7/T16) : une session encore inscrite — ou marquée série — refuse la clôture.
   const v = sortie.vagueEnCours;
   const enVol = v ? [...Object.keys(v.sessions), ...v.serie.filter((id) => !v.sessions[id])] : [];
@@ -3033,6 +3193,26 @@ function appliquerPlan() {
     return { action, sortie, appliques };
   };
   try {
+    // Copie de plan (P22/S3), AVANT tout geste : la copie d'un autre plan refuse (`mauvaise-copie`) ; un plan qui a
+    // sa copie ne s'exécute jamais ici — sa création est reprise là où elle s'est arrêtée, puis `ouvrir-copie`.
+    const aiguillage = aiguillageCopie();
+    if (aiguillage?.action) return { action: aiguillage, sortie: null, appliques };
+    if (aiguillage?.copieDuPlan) {
+      if (optReponseSecondPlan === 'ici') erreurUsage(`--reponse-second-plan ici : ${plan} a déjà sa copie (branche ${brancheDuPlan(plan)}) — il ne s'exécute pas dans ce dossier`);
+      return { action: actionOuvrirCopie(creerCopieDePlan(decrire)), sortie: null, appliques };
+    }
+    if (optReponseSecondPlan) {
+      if (!existsSync(join(dossierPlan, 'index.md'))) erreurUsage(`--reponse-second-plan : plans/${plan}/index.md absent`);
+      if (planDeLaBranche(brancheCourante())) erreurUsage(`--reponse-second-plan : ce dossier est déjà la copie de ${planDeLaBranche(brancheCourante())}`);
+      if (optReponseSecondPlan === 'copie') {
+        const impossible = copieImpossible();
+        if (impossible) erreurUsage(`--reponse-second-plan copie : ${impossible}`);
+        return { action: actionOuvrirCopie(creerCopieDePlan(decrire)), sortie: null, appliques };
+      }
+      // `ici` : gardée dans l'entrée du plan — la question n'est plus posée pour lui (fichier non suivi, aucun commit).
+      inscrirePlan({ reponse: 'ici' });
+      decrire(`${plan} : réponse « ici » gardée dans ${FICHIER_PLANS_REL} — la question du second plan ne revient plus`);
+    }
     reprendreEcrituresEnAttente(decrire);
     for (;;) {
       const r = assembler();
@@ -3161,6 +3341,9 @@ function appliquerPlan() {
             const hash = committer([INDEX_REL], `plan(${plan}): clos le ${date}`, plan);
             decrire(`Clos : ${date} (${hash})`);
             tours++;
+            // P22/S3/T4 : l'entrée du plan quitte le registre des plans commencés (fichier non suivi, sans ligne de
+            // journal : un plan seul garde la sortie d'avant).
+            desinscrirePlan();
             // Point 7 : un seul push, celui de la clôture (un plan clos rend `fini` avant tout `pousser`).
             const amont = etatAmont();
             if (amont && amont.avance > 0 && !arbreTrackedSale()) {
@@ -3174,6 +3357,11 @@ function appliquerPlan() {
           action.rappel = `node ${cheminScript()} ${plan} --appliquer --cloture-faite`;
           return rendre(action, optClotureFaite ? `\`--cloture-faite\` refusé : reste à trier (${[...reste.revues, ...reste.bloquants.map((b) => `${b} en [x]!`), ...reste.enVol.map((id) => `${id} encore inscrite dans ${FICHIER_VAGUE_REL}`), ...reste.copies.map((c) => `copie ${c.chemin}`)].join(', ')})` : null);
         }
+        case 'lancer':
+          // P22/S3/T4 : au premier lancement d'un plan dans ce dossier, son entrée dans le registre des plans
+          // commencés (non suivi, sans ligne de journal : un plan seul garde la sortie d'avant).
+          inscrirePlan();
+          return rendre(action);
         default:
           // lancer, reprendre/enqueter (ci-dessus), relire, transmettre, question, validation-humaine,
           // relancer-interrompue, fini : un agent ou un humain, ou la fin.
@@ -3186,7 +3374,338 @@ function appliquerPlan() {
   }
 }
 
+// ── Copie de plan (P22/S3) ────────────────────────────────────────────────────────────────────────────
+// Un plan lancé pendant qu'un autre est commencé dans le même dossier peut s'exécuter dans SA copie du projet :
+// dossier frère `<parent>/<nom du dossier>-P<n>` (pas sous `.claude/worktrees/` : une conversation ouverte dans
+// un sous-dossier chargerait aussi le `CLAUDE.md` du parent), worktree lié sur la branche `plan/P<n>`, poussée
+// avec `-u` dès la création (sonde P22/S2 M3). Le moteur crée la copie ; il n'y ouvre jamais de conversation
+// (WORKFLOW.md §9c) : il rend `ouvrir-copie`, le dossier et la commande à y lancer.
+//
+// Registre `.claude/plan-en-cours.json` (non suivi) : liste d'entrées `{ plan, depuis }` — un plan commencé dans
+// CE dossier, écrit à son premier `lancer`, retiré à sa clôture ; `reponse: "ici"` y garde la réponse à la
+// question du second plan ; `copie: "<dossier>"` y nomme la copie créée depuis ce dossier. Exclu par
+// `.git/info/exclude` (commun aux copies) : un fichier non suivi présent à la génération d'une preuve N0 la
+// rendrait invalide (sonde P22/S2 M2.7), et l'arbre ne doit pas paraître sale.
+
+/** `{ entrees }` (liste, vide si le fichier manque) ou `{ erreur }` — jamais un registre deviné vide. */
+function lirePlansEnCours() {
+  if (!existsSync(FICHIER_PLANS)) return { entrees: [] };
+  try {
+    const v = JSON.parse(readFileSync(FICHIER_PLANS, 'utf8'));
+    if (!Array.isArray(v) || v.some((e) => !e || typeof e !== 'object' || !/^P\d+$/.test(e.plan ?? ''))) throw new Error('liste d\'entrées `{ plan, depuis }` attendue');
+    return { entrees: v };
+  } catch (e) {
+    return { erreur: `${FICHIER_PLANS_REL} illisible (${e.message}) : le corriger ou le supprimer — il ne porte que les plans commencés dans ce dossier et la réponse « ici » à la question du second plan` };
+  }
+}
+
+/** `.git/info/exclude` (dossier Git commun : vaut pour les copies) porte le registre — best-effort, idempotent. */
+function exclureRegistre() {
+  const exclude = git('rev-parse', '--path-format=absolute', '--git-path', 'info/exclude');
+  if (!exclude) return;
+  try {
+    const texte = existsSync(exclude) ? readFileSync(exclude, 'utf8') : '';
+    if (texte.split(/\r?\n/).some((l) => l.trim() === `/${FICHIER_PLANS_REL}`)) return;
+    mkdirSync(dirname(exclude), { recursive: true });
+    appendFileSync(exclude, `${texte && !texte.endsWith('\n') ? '\n' : ''}/${FICHIER_PLANS_REL}\n`);
+  } catch { /* best-effort : l'exclusion manque, l'arbre montrera le fichier */ }
+}
+
+function ecrirePlansEnCours(entrees) {
+  if (entrees.length === 0) {
+    rmSync(FICHIER_PLANS, { force: true });
+    return;
+  }
+  exclureRegistre();
+  mkdirSync(dirname(FICHIER_PLANS), { recursive: true });
+  writeFileSync(FICHIER_PLANS, JSON.stringify(entrees, null, 2) + '\n');
+}
+
+/** Index d'un autre plan de ce dossier, ou `null` (absent, illisible). */
+function indexDe(p) {
+  const i = lireIndex(join(RACINE, 'plans', p));
+  return i.erreur ? null : i;
+}
+
+/** Inscrit (ou complète) l'entrée de CE plan ; retire au passage les entrées de plans clos. Idempotent. */
+function inscrirePlan(champs = {}) {
+  const r = lirePlansEnCours();
+  if (r.erreur) throw new EchecEcriture('registre des plans', r.erreur);
+  const entrees = r.entrees.filter((e) => e.plan === plan || !indexDe(e.plan)?.clos);
+  const i = entrees.findIndex((e) => e.plan === plan);
+  const avant = JSON.stringify(r.entrees);
+  if (i < 0) entrees.push({ plan, depuis: aujourdhui(), ...champs });
+  else entrees[i] = { ...entrees[i], ...champs };
+  if (JSON.stringify(entrees) !== avant) ecrirePlansEnCours(entrees);
+}
+
+function desinscrirePlan() {
+  const r = lirePlansEnCours();
+  if (r.erreur || !r.entrees.some((e) => e.plan === plan)) return;
+  ecrirePlansEnCours(r.entrees.filter((e) => e.plan !== plan));
+}
+
+const numeroDePlan = (p) => Number(p.slice(1));
+
+/** Autres plans commencés dans ce dossier : une entrée du registre (plan non clos), ou des commits de tâche
+ * `Plan: P<a>/S<k>/T<m>` d'un plan non clos qui a encore des sessions non cochées. `[{ plan, motif }]`. */
+function autresPlansCommences(entrees, refs) {
+  const autres = [];
+  const vus = new Set([plan]);
+  for (const e of entrees) {
+    if (vus.has(e.plan)) continue;
+    const i = indexDe(e.plan);
+    if (!i || i.clos) continue;
+    vus.add(e.plan);
+    autres.push({ plan: e.plan, motif: e.copie ? `en copie dans ${e.copie}` : `commencé ici le ${e.depuis ?? '?'}` });
+  }
+  const commites = [...new Set([...refs].map((r) => r.split('/')[0]))].sort((a, b) => numeroDePlan(a) - numeroDePlan(b));
+  for (const p of commites) {
+    if (vus.has(p)) continue;
+    const i = indexDe(p);
+    if (!i || i.clos || i.sessions.every((s) => s.coche)) continue;
+    vus.add(p);
+    autres.push({ plan: p, motif: 'commits de tâche, sessions non cochées' });
+  }
+  return autres;
+}
+
+/** Ce qui rend une copie de plan impossible depuis ce dossier, ou `null`. */
+function copieImpossible() {
+  const principal = racineDepot();
+  if (!principal) return 'racine du dépôt introuvable';
+  // `.git` du dossier principal en fichier (dossier Git déplacé) : hooks et outil Agent y refusent une copie liée.
+  if (!estDossierGit(principal)) {
+    return `le \`.git\` du dossier principal est un fichier (dossier Git déplacé) : une copie de plan n'y fonctionnerait pas (hooks et outil Agent y refusent) — \`node ${dirname(cheminScript())}/rapatrier-git.mjs --appliquer ${affiche(principal)}\` le rapatrie, puis relance le moteur`;
+  }
+  // Dépôt source (sonde P22/S2 M6) : la copie ne charge le plugin que par `.claude/settings.local.json`, copié.
+  if (estDepotSource() && !existsSync(join(principal, '.claude', 'settings.local.json'))) {
+    return 'dépôt source : sans `.claude/settings.local.json` dans le dossier principal, la copie n\'aurait ni hooks ni skills du workflow (sonde P22/S2 M6) — installer le plugin en local (`claude plugin install workflow@templates --scope local`), puis relancer';
+  }
+  return null;
+}
+
+/** Question `second-plan` (avant le premier `lancer` du plan dans ce dossier), ou `null`. Jamais dans une copie de
+ * plan (elle est dédiée à son plan), jamais pour un plan déjà commencé ici (entrée du registre — réponse `ici`
+ * comprise —, commit de tâche, session cochée, vague en vol). */
+function questionSecondPlan(sortie) {
+  if (planDeLaBranche(brancheCourante())) return null;
+  const r = lirePlansEnCours();
+  if (r.erreur) return null; // l'assemblage l'a déjà rendue en erreur nommée
+  if (r.entrees.some((e) => e.plan === plan)) return null;
+  const refs = refsCommitees();
+  if ([...refs].some((ref) => ref.startsWith(`${plan}/`)) || sortie.sessions.some((s) => s.coche) || sortie.vagueEnCours) return null;
+  const autres = autresPlansCommences(r.entrees, refs);
+  if (autres.length === 0) return null;
+  const impossible = copieImpossible();
+  return {
+    action: 'question',
+    motif: `${autres.map((a) => `${a.plan} (${a.motif})`).join(', ')} : ${autres.length > 1 ? 'd\'autres plans sont commencés' : 'un autre plan est commencé'} dans ce dossier, ${plan} n'y a jamais été lancé`,
+    options: {
+      source: 'second-plan',
+      autres: autres.map((a) => a.plan),
+      dossier: affiche(dossierCopieDePlan()),
+      ...(impossible ? { copieImpossible: impossible } : {}),
+    },
+  };
+}
+
+/** Ce que le dépôt connaît de la copie de CE plan : branche locale, branche distante, copie enregistrée. */
+function etatCopieDePlan() {
+  const b = brancheDuPlan(plan);
+  return {
+    branche: refExiste(`refs/heads/${b}`),
+    distante: refExiste(`refs/remotes/origin/${b}`),
+    copie: copiesDuDepot().find((c) => c.branche === b)?.chemin ?? null,
+  };
+}
+
+/** Avant toute décision : `null` (le plan se déroule dans ce dossier), `{ action }` (question `mauvaise-copie` : ce
+ * dossier est la copie d'un AUTRE plan), ou `{ copieDuPlan }` (le plan a une copie ou une branche : il s'exécute
+ * là-bas, jamais ici — jamais deux fois le même plan). Un plan clos dans ce dossier n'est pas renvoyé (S5). */
+function aiguillageCopie() {
+  const courante = brancheCourante();
+  const planCopie = planDeLaBranche(courante);
+  if (planCopie === plan) return null;
+  if (planCopie) {
+    return {
+      action: 'question',
+      motif: `ce dossier est la copie de ${planCopie} (branche ${courante}) : ${plan} ne s'y exécute pas`,
+      options: { source: 'mauvaise-copie', planCopie, principal: affiche(racineDepot() ?? RACINE) },
+    };
+  }
+  const etatCopie = etatCopieDePlan();
+  if (!etatCopie.branche && !etatCopie.distante && !etatCopie.copie) return null;
+  if (indexDe(plan)?.clos) return null;
+  return { copieDuPlan: etatCopie };
+}
+
+function dossierCopieDePlan() {
+  const principal = resolve(racineDepot() ?? RACINE);
+  return join(dirname(principal), `${basename(principal)}-${plan}`);
+}
+
+/** La branche d'intégration d'où part la copie : `origin/main` à jour (fetch), à défaut ce qui existe. */
+function baseDeCopie() {
+  for (const r of ['refs/remotes/origin/main', 'refs/heads/main', 'refs/remotes/origin/master', 'refs/heads/master']) {
+    if (refExiste(r)) return r.replace(/^refs\/(remotes|heads)\//, '');
+  }
+  return 'HEAD';
+}
+
+/** Fichiers hors git à fournir à la copie : `.claude/settings.local.json` (sans lui, ni plugin ni mod actif dans la
+ * copie, sonde M6), puis ceux que liste `.claude/copie-plan.json` (facultatif, suivi : `{ "copier": [...] }`). */
+function fichiersACopier(principal) {
+  const liste = existsSync(join(principal, '.claude', 'settings.local.json')) ? ['.claude/settings.local.json'] : [];
+  const cfg = join(principal, '.claude', 'copie-plan.json');
+  if (!existsSync(cfg)) return liste;
+  let copier;
+  try {
+    copier = JSON.parse(readFileSync(cfg, 'utf8')).copier;
+  } catch (e) {
+    throw new EchecEcriture('.claude/copie-plan.json', `illisible (${brefErreur(e)}) : \`{ "copier": ["<chemin relatif>", …] }\` attendu`);
+  }
+  if (copier === undefined) return liste;
+  if (!Array.isArray(copier)) throw new EchecEcriture('.claude/copie-plan.json', '`copier` doit être une liste de chemins relatifs');
+  for (const brut of copier) {
+    const rel = String(brut ?? '').replaceAll('\\', '/').replace(/^\.\//, '').replace(/\/+$/, '');
+    if (!rel || isAbsolute(rel) || /^[A-Za-z]:/.test(rel) || rel.split('/').includes('..')) {
+      throw new EchecEcriture('.claude/copie-plan.json', `entrée refusée « ${brut} » : un chemin relatif au projet, sans « .. », est attendu`);
+    }
+    if (!liste.includes(rel)) liste.push(rel);
+  }
+  return liste;
+}
+
+/** Crée — ou reprend — la copie de CE plan, chaque étape faite seulement si son effet manque : `git fetch` ; branche
+ * `plan/P<n>` depuis `origin/main` (ou depuis `origin/plan/P<n>` s'il existe) ; worktree frère ; `git push -u
+ * origin plan/P<n>` ; fichiers locaux copiés. Un appel interrompu (push hors ligne…) se reprend au suivant. Inscrit la
+ * copie dans le registre du dossier principal. Rend le dossier de la copie. */
+function creerCopieDePlan(decrire) {
+  const b = brancheDuPlan(plan);
+  const principal = racineDepot();
+  if (!principal) throw new EchecEcriture('copie de plan', 'racine du dépôt introuvable');
+  const origine = distantOrigin();
+  if (origine) {
+    // Hors ligne : la création continue depuis les références locales ; le push manqué sera repris.
+    try { gitStrict(['fetch', '--quiet', 'origin'], DELAI_RESEAU_MS); } catch (e) {
+      if (!(e instanceof EchecEcriture)) throw e;
+      decrire(`copie de ${plan} : git fetch impossible (${e.detail}) — création depuis les références locales`);
+    }
+  }
+  if (!refExiste(`refs/heads/${b}`)) {
+    if (refExiste(`refs/remotes/origin/${b}`)) {
+      gitStrict(['branch', '--track', b, `origin/${b}`]);
+      decrire(`copie de ${plan} : branche ${b} recréée depuis origin/${b}`);
+    } else {
+      const base = baseDeCopie();
+      // `--no-track` : partie de `origin/main`, la branche le suivrait (sonde M3) ; son amont est posé par le push.
+      gitStrict(['branch', '--no-track', b, base]);
+      decrire(`copie de ${plan} : branche ${b} créée depuis ${base}`);
+    }
+  }
+  let dossier = copiesDuDepot().find((c) => c.branche === b)?.chemin ?? null;
+  if (dossier) {
+    dossier = resolve(dossier);
+  } else {
+    dossier = dossierCopieDePlan();
+    if (existsSync(dossier) && readdirSync(dossier).length > 0) {
+      throw new EchecEcriture('copie de plan', `le dossier ${affiche(dossier)} existe déjà et n'est pas la copie de ${plan} : le déplacer ou le retirer, puis relancer`);
+    }
+    gitStrict(['worktree', 'add', '--quiet', dossier, b]);
+    decrire(`copie de ${plan} : dossier ${affiche(dossier)} créé (git worktree add, branche ${b})`);
+  }
+  if (origine) {
+    const amont = git('rev-parse', '--abbrev-ref', '--symbolic-full-name', `${b}@{upstream}`);
+    if (!refExiste(`refs/remotes/origin/${b}`) || amont !== `origin/${b}`) {
+      gitStrict(['push', '--quiet', '-u', 'origin', `${b}:${b}`], DELAI_RESEAU_MS);
+      decrire(`copie de ${plan} : branche ${b} poussée, amont origin/${b}`);
+    }
+  }
+  for (const rel of fichiersACopier(principal)) {
+    const dst = join(dossier, rel);
+    if (existsSync(dst)) continue;
+    const src = join(principal, rel);
+    if (!existsSync(src)) {
+      decrire(`copie de ${plan} : ${rel} listé dans .claude/copie-plan.json mais absent du dossier principal — non copié`);
+      continue;
+    }
+    try {
+      mkdirSync(dirname(dst), { recursive: true });
+      cpSync(src, dst, { recursive: true });
+    } catch (e) {
+      throw new EchecEcriture('copie de plan', `${rel} non copié (${brefErreur(e)})`);
+    }
+    decrire(`copie de ${plan} : ${rel} copié du dossier principal`);
+  }
+  inscrirePlan({ copie: affiche(dossier) });
+  return dossier;
+}
+
+/** Ce qui vit hors git dans le dossier principal et manque à la copie (sonde M7c) : premier niveau de `git status
+ * --ignored`, sans ce que le workflow écrit lui-même. Au plus douze, puis le compte. */
+function horsGitAbsents(copie) {
+  const principal = racineDepot() ?? RACINE;
+  const sortie = gitBrut('-C', principal, 'status', '--porcelain', '-z', '--ignored', '--untracked-files=normal');
+  if (sortie === null) return ['(`git status` du dossier principal a échoué)'];
+  const propres = ['.claude/n0/', '.claude/worktrees/', '.claude/vague/', FICHIER_VAGUE_REL, FICHIER_PLANS_REL, JOURNAL_MODELES];
+  const absents = [];
+  for (const e of sortie.split('\0').filter(Boolean)) {
+    if (!e.startsWith('?? ') && !e.startsWith('!! ')) continue;
+    const rel = e.slice(3);
+    if (propres.some((p) => rel === p || (p.endsWith('/') && rel.startsWith(p)))) continue;
+    if (!existsSync(join(copie, rel))) absents.push(rel);
+  }
+  absents.sort();
+  return absents.length > 12 ? [...absents.slice(0, 12), `… et ${absents.length - 12} autre(s)`] : absents;
+}
+
+/** L'action `ouvrir-copie` : le plan s'exécute dans `dossier`. `aRecreer` : la branche existe, pas la copie (lecture
+ * seule — `--appliquer` la recrée). */
+function actionOuvrirCopie(dossier, { aRecreer = false } = {}) {
+  return {
+    action: 'ouvrir-copie',
+    plan,
+    dossier: affiche(dossier),
+    branche: brancheDuPlan(plan),
+    ...(aRecreer ? { aRecreer: true } : { manquants: horsGitAbsents(dossier) }),
+    ...(estDepotSource() ? { depotSource: true } : {}),
+  };
+}
+
+/** Suivi commun (P22/S3/T5) : `{ decision: 'ecrire'|'reporter', motif }`. `reporter` dans une copie de plan, et
+ * dans tout dossier du dépôt tant qu'une copie de plan existe (`git worktree list`) — réponse de l'utilisateur au
+ * cadrage de P22 : aucun plan n'écrit les fichiers de suivi communs avant sa clôture, sinon chaque clôture
+ * fusionnerait en conflit sur `STATUS.md`. */
+function suiviCommun() {
+  const courante = brancheCourante();
+  if (planDeLaBranche(courante)) {
+    return { decision: 'reporter', motif: `copie de plan (branche ${courante}) : le suivi commun s'écrit à la clôture du plan, sur main` };
+  }
+  const copies = copiesDuDepot().filter((c) => planDeLaBranche(c.branche));
+  if (copies.length > 0) {
+    return { decision: 'reporter', motif: `copie de plan dans le dépôt (${copies.map((c) => `${c.branche} : ${affiche(c.chemin)}`).join(', ')}) : aucun plan n'écrit le suivi commun avant sa clôture` };
+  }
+  return { decision: 'ecrire', motif: 'aucune copie de plan dans le dépôt' };
+}
+
+/** La consigne du suivi reporté : pour l'annonce de `lancer` (`sessions`), ou pour le prompt d'une session de vague
+ * parallèle — qui, elle, ne coche pas l'index (le moteur le fait à la collecte) : la phrase sur l'index n'y est pas. */
+function consigneSuiviReporte(motif, { sessions = false } = {}) {
+  const fichiers = '`TASKS.md`, ni `STATUS.md`, ni `VALIDATION.md`, ni `PROJECT_BRIEF.md`, ni version, ni `CHANGELOG.md`';
+  return sessions
+    ? `Suivi commun reporté (${motif}) : les sessions n'écrivent ni ${fichiers} — ils s'écrivent à la clôture du plan ; l'index du plan et chaque \`S<k>.md\` s'écrivent normalement.`
+    : `Suivi commun reporté (${motif}) : n'écris ni ${fichiers} — ils s'écrivent à la clôture du plan.`;
+}
+
 // ── Sortie ───────────────────────────────────────────────────────────────────────────────────────────
+if (optSuiviCommun) {
+  // Geste hors plan (P22/S3/T5) : lecture seule. `ecrire` ou `reporter`, avec son motif.
+  const s = suiviCommun();
+  process.stdout.write(json ? JSON.stringify({ suiviCommun: s.decision, motif: s.motif }, null, 2) + '\n' : `${s.decision} — ${s.motif}\n`);
+  process.exit(0);
+}
+
 if (optRetirerCopies) {
   // Geste hors plan (P22/S1/T2) : le balayage seul, aucun commit. 0 : aucun dossier ne reste ; 1 : il en reste.
   const b = balayerCopies();
@@ -3204,6 +3723,19 @@ if (appliquer) {
     process.exit(2);
   }
   ecrireSortie(completerAction(r.action, r.sortie), r.appliques);
+  process.exit(0);
+}
+
+// Copie de plan (P22/S3), avant toute décision : même aiguillage que sous `--appliquer`, sans rien créer. `--etat`
+// (diagnostic) lit l'état du dossier courant quoi qu'il en soit.
+const aiguillageLecture = etat ? null : aiguillageCopie();
+if (aiguillageLecture?.action) {
+  ecrireSortie(completerAction(aiguillageLecture, null), []);
+  process.exit(0);
+}
+if (aiguillageLecture?.copieDuPlan) {
+  const c = aiguillageLecture.copieDuPlan;
+  ecrireSortie(completerAction(c.copie ? actionOuvrirCopie(c.copie) : actionOuvrirCopie(dossierCopieDePlan(), { aRecreer: true }), null), []);
   process.exit(0);
 }
 

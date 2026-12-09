@@ -5649,6 +5649,270 @@ cas('P22/T2 clôture : copie enregistrée d\'une session du plan non collectée 
   return null;
 });
 
+// ── P22/S3 : second plan, copie de plan ──────────────────────────────────────────────────────────────
+// Vrais dépôts : un dossier principal, un dépôt nu pour distant (`origin`), la copie créée PAR LE MOTEUR en dossier
+// frère (`<principal>-P2`, worktree lié — jamais un clone : `racineDepot`, qui rend le principal depuis la copie, et
+// le `.git` en fichier de la copie seraient contournés). Anti-raccourci de T4 : chaque création se joue avec un
+// distant, `push -u` compris, et la reprise après un push manqué (hors ligne) a son cas.
+
+/** Dépôt du plan `moteur-deux-plans` (P1, P2 sous `plans/`), `main` poussée sur un dépôt nu (`origin`). Hors git
+ * dans le principal : `.claude/settings.local.json`, `.env.local` (listé par `.claude/copie-plan.json`), `node_modules/`.
+ * Rend `{ cwd, bare, copie }` — `copie` : le dossier frère attendu, inscrit au nettoyage. */
+function deuxPlans(prefixe, { gitfile = false, origin = true, transformerP1 = null } = {}) {
+  const cwd = dossierJetable(prefixe);
+  if (gitfile) {
+    execFileSync('git', ['init', '-q', '--separate-git-dir', dossierJetable(`${prefixe}gd-`), cwd], { stdio: 'pipe' });
+    git(cwd, 'config', 'user.email', 'test@local');
+    git(cwd, 'config', 'user.name', 'Test');
+  } else {
+    initDepot(cwd);
+  }
+  cpSync(join(FIXTURES, 'plans', 'moteur-deux-plans'), join(cwd, 'plans'), { recursive: true });
+  if (transformerP1) {
+    const chemin = join(cwd, 'plans', 'P1', 'index.md');
+    writeFileSync(chemin, transformerP1(readFileSync(chemin, 'utf8').replace(/\r\n/g, '\n')));
+  }
+  mkdirSync(join(cwd, 'src'), { recursive: true });
+  for (const f of ['p1', 'p2a', 'p2b']) writeFileSync(join(cwd, 'src', `${f}.mjs`), 'export const x = 1;\n');
+  writeFileSync(join(cwd, '.gitignore'), '.claude/n0/\n.claude/settings.local.json\n.env.local\nnode_modules/\n');
+  mkdirSync(join(cwd, '.claude'), { recursive: true });
+  writeFileSync(join(cwd, '.claude', 'n0.json'), JSON.stringify(N0_VERT));
+  writeFileSync(join(cwd, '.claude', 'copie-plan.json'), JSON.stringify({ copier: ['.env.local'] }));
+  writeFileSync(join(cwd, 'ok.mjs'), 'process.exit(0);\n');
+  commitTout(cwd, 'init');
+  git(cwd, 'branch', '-M', 'main');
+  writeFileSync(join(cwd, '.claude', 'settings.local.json'), '{ "local": true }\n');
+  writeFileSync(join(cwd, '.env.local'), 'SECRET=1\n');
+  mkdirSync(join(cwd, 'node_modules', 'dep'), { recursive: true });
+  writeFileSync(join(cwd, 'node_modules', 'dep', 'index.js'), 'module.exports = 1;\n');
+  let bare = null;
+  if (origin) {
+    bare = dossierJetable(`${prefixe}origin-`);
+    git(bare, 'init', '--bare', '-q');
+    git(cwd, 'remote', 'add', 'origin', bare);
+    git(cwd, 'push', '-q', '-u', 'origin', 'main');
+  }
+  const copie = `${cwd}-P2`;
+  dossiersTemporaires.push(copie);
+  return { cwd, bare, copie };
+}
+
+const pa = (cwd, p, extra = []) => lancerJson([p, '--json', ...extra], cwd);
+const paApp = (cwd, p, extra = []) => {
+  const r = lancerJson([p, '--json', '--appliquer', ...extra], cwd);
+  return { ...r, appliques: r.action?.appliques ?? [] };
+};
+const lireRegistre = (cwd) => (existsSync(join(cwd, '.claude', 'plan-en-cours.json')) ? JSON.parse(readFileSync(join(cwd, '.claude', 'plan-en-cours.json'), 'utf8')) : null);
+const memeDossier = (a, b) => String(a).replaceAll('\\', '/').toLowerCase() === String(b).replaceAll('\\', '/').toLowerCase();
+const teteDistante = (bare, b) => (gitSortie(bare, 'for-each-ref', '--format=%(objectname)', `refs/heads/${b}`) || null);
+const amontDe = (cwd, b) => { try { return gitSortie(cwd, 'rev-parse', '--abbrev-ref', '--symbolic-full-name', `${b}@{upstream}`); } catch { return null; } };
+const commitTacheP = (cwd, p, id, t, fichier) => {
+  appendFileSync(join(cwd, fichier), `// ${p}/${id}/${t}\n`);
+  writeFileSync(join(cwd, 'plans', p, `${id}.md`), `# ${id}\n\n## Bilan de session\n- ${t} faite\n`);
+  git(cwd, 'add', '--', fichier, `plans/${p}/${id}.md`);
+  git(cwd, 'commit', '-q', '-m', `feat: ${p} ${id} ${t}\n\nPlan: ${p}/${id}/${t}`);
+};
+const toutCoche = (t) => t.replaceAll('| [ ] |', '| [x] 2026-12-01 |').replaceAll('| medium |', '| low |');
+const OPTION_COPIE = (cwd) => `1. Dans une copie : \`node ${SCRIPT_PA} P2 --appliquer --reponse-second-plan copie\` — le moteur crée ${`${cwd}-P2`.replaceAll('\\', '/')} (branche plan/P2, poussée) et te dit d'y ouvrir la conversation ; P1 continue ici sans voir les fichiers de P2 — débloque P2`;
+const OPTION_ICI = (n) => `${n}. Ici, à côté de P1 : \`node ${SCRIPT_PA} P2 --appliquer --reponse-second-plan ici\` — réponse gardée, la question ne revient plus pour P2 ; les deux plans partagent ce dossier, son contrôle N0 et ses pushs — débloque P2`;
+
+cas('P22/T4 plan seul → action et texte identiques à 0.69.1 (lecture ET --appliquer, journal vide) ; registre écrit au premier lancer, hors de l\'arbre et de la preuve N0', () => {
+  const attendu = JSON.parse(readFileSync(join(FIXTURES, 'plans', 'moteur-parallele-attendu-serie.json'), 'utf8'));
+  const cwd = planParallele('workflow-p22s3-seul-', { transformer: (t) => t.replace('Parallèle : oui\n', '').replace('Workflow : v0.39.0\n', ''), n0: N0_VERT });
+  const lecture = lancerJson(['P9', '--json'], cwd);
+  if (JSON.stringify(lecture.action) !== JSON.stringify(attendu.json)) return `lecture : JSON différent de 0.69.1 :\n${lecture.sortie}`;
+  if (lancer(PROCHAINE_ACTION, ['P9'], cwd).sortie !== attendu.texte) return 'lecture : texte différent de 0.69.1';
+  if (lireRegistre(cwd) !== null) return 'la lecture seule n\'écrit pas le registre';
+  const r = appliquerJson(cwd);
+  const { appliques, ...action } = r.action ?? {};
+  if (JSON.stringify(action) !== JSON.stringify(attendu.json) || appliques?.length !== 0) return `--appliquer : action différente de 0.69.1 ou journal non vide :\n${r.sortie}`;
+  const texte = lancer(PROCHAINE_ACTION, ['P9', '--appliquer'], cwd).sortie;
+  if (texte !== attendu.texte) return `--appliquer (texte) différent de 0.69.1 :\n${texte}`;
+  const reg = lireRegistre(cwd);
+  if (reg?.length !== 1 || reg[0].plan !== 'P9' || !new RegExp(`^${SANS_DATE}$`).test(reg[0].depuis ?? '')) return `registre [{ plan: P9, depuis }] attendu : ${JSON.stringify(reg)}`;
+  if (!depotPropre(cwd)) return `le registre ne rend pas l'arbre sale : ${gitSortie(cwd, 'status', '--porcelain', '--untracked-files=all')}`;
+  // Une session travaille ici, registre présent : sa preuve N0 reste valide (le fichier n'entre pas dans l'empreinte).
+  for (const t of ['T1', 'T2']) { appendFileSync(join(cwd, 'src', 'a.mjs'), `// ${t}\n`); git(cwd, 'add', '--', 'src/a.mjs'); git(cwd, 'commit', '-q', '-m', `S1 ${t}\n\nPlan: P9/S1/${t}`); }
+  const n0 = lancer(N0, ['--session', 'P9/S1'], cwd);
+  if (n0.code !== 0 || /non suivis/.test(n0.sortie)) return `N0 vert sans fichier non suivi attendu : ${n0.sortie}`;
+  git(cwd, 'add', '--', 'plans/P9/S1.n0.json');
+  git(cwd, 'commit', '-q', '-m', 'test(P9): preuve N0 de S1');
+  if (verifierPreuve(cwd, 'P9/S1').ok !== true) return `preuve invalide avec le registre présent : ${JSON.stringify(verifierPreuve(cwd, 'P9/S1'))}`;
+  return null;
+});
+
+cas('P22/T4 second plan : P1 commencé ici (registre, ou commits aux sessions non cochées) → question `second-plan` (copie, ici) ; plan clos, plan fini ou plan déjà commencé ici → pas de question', () => {
+  const { cwd } = deuxPlans('workflow-p22s3-q-');
+  if (paApp(cwd, 'P1').action?.action !== 'lancer') return 'lancer P1 attendu';
+  const v = verifierQuestion(paApp(cwd, 'P2'), {
+    source: 'second-plan', entete: 'P2',
+    question: 'Un autre plan est commencé dans ce dossier (P1) : où exécuter P2 ?',
+    options: [OPTION_COPIE(cwd), OPTION_ICI(2)],
+    reste: 'rien',
+  });
+  if (v) return v;
+  const lecture = pa(cwd, 'P2');
+  if (lecture.action?.options?.source !== 'second-plan' || !/^P1 \(commencé ici le \d{4}-\d{2}-\d{2}\) : un autre plan est commencé dans ce dossier, P2 n'y a jamais été lancé$/.test(lecture.action.motif)) return `lecture seule : même question attendue, reçu : ${lecture.sortie}`;
+  if (lireRegistre(cwd).some((e) => e.plan === 'P2')) return 'une question ne commence pas le plan';
+  // Commits de P1, sans registre : même question, motif « commits ».
+  const c = deuxPlans('workflow-p22s3-q-commits-');
+  commitTacheP(c.cwd, 'P1', 'S1', 'T1', 'src/p1.mjs');
+  const rc = paApp(c.cwd, 'P2');
+  if (rc.action?.options?.source !== 'second-plan' || !rc.action.motif.startsWith('P1 (commits de tâche, sessions non cochées)')) return `question par les commits attendue : ${rc.sortie}`;
+  // Témoins sans question : P1 clos (registre resté), P1 aux sessions toutes cochées (commits), P2 déjà commencé ici.
+  const clos = deuxPlans('workflow-p22s3-q-clos-', { transformerP1: (t) => t.replace('Preuve N0 : non requise', 'Preuve N0 : non requise\nClos : 2026-12-01') });
+  paApp(clos.cwd, 'P1');
+  writeFileSync(join(clos.cwd, '.claude', 'plan-en-cours.json'), JSON.stringify([{ plan: 'P1', depuis: '2026-12-01' }]));
+  if (paApp(clos.cwd, 'P2').action?.action !== 'lancer') return 'P1 clos : P2 se lance sans question';
+  const fini = deuxPlans('workflow-p22s3-q-fini-', { transformerP1: toutCoche });
+  commitTacheP(fini.cwd, 'P1', 'S1', 'T1', 'src/p1.mjs');
+  if (paApp(fini.cwd, 'P2').action?.action !== 'lancer') return 'P1 aux sessions cochées (commits seuls) : pas de question';
+  const deja = deuxPlans('workflow-p22s3-q-deja-');
+  paApp(deja.cwd, 'P1');
+  commitTacheP(deja.cwd, 'P2', 'S1', 'T1', 'src/p2a.mjs');
+  if (pa(deja.cwd, 'P2').action?.options?.source === 'second-plan') return 'P2 déjà commencé ici (commit de tâche) : pas de question';
+  return null;
+});
+
+cas('P22/T4 réponse `ici` gardée : lancée ici, plus de question au rappel ; la clôture de P1 retire son entrée du registre', () => {
+  const { cwd } = deuxPlans('workflow-p22s3-ici-', { transformerP1: toutCoche });
+  writeFileSync(join(cwd, '.claude', 'plan-en-cours.json'), JSON.stringify([{ plan: 'P1', depuis: '2026-12-01' }]));
+  commitTacheP(cwd, 'P1', 'S1', 'T1', 'src/p1.mjs'); // P1 commencé ici, sessions cochées : en attente de clôture
+  if (paApp(cwd, 'P2').action?.options?.source !== 'second-plan') return 'question second-plan attendue (P1 inscrit, non clos)';
+  const ici = paApp(cwd, 'P2', ['--reponse-second-plan', 'ici']);
+  if (ici.action?.action !== 'lancer') return `lancer P2 ici attendu : ${ici.sortie}`;
+  if (!ici.appliques.includes('P2 : réponse « ici » gardée dans .claude/plan-en-cours.json — la question du second plan ne revient plus')) return `journal : ${JSON.stringify(ici.appliques)}`;
+  if (lireRegistre(cwd).find((e) => e.plan === 'P2')?.reponse !== 'ici') return `réponse gardée attendue : ${JSON.stringify(lireRegistre(cwd))}`;
+  for (const r of [paApp(cwd, 'P2'), pa(cwd, 'P2')]) if (r.action?.action !== 'lancer') return `plus de question au rappel : ${r.sortie}`;
+  const clos = paApp(cwd, 'P1', ['--cloture-faite']);
+  if (clos.action?.action !== 'fini') return `clôture de P1 attendue : ${clos.sortie}`;
+  if (lireRegistre(cwd).map((e) => e.plan).join() !== 'P2') return `entrée de P1 retirée à sa clôture : ${JSON.stringify(lireRegistre(cwd))}`;
+  const usage = lancer(PROCHAINE_ACTION, ['P2', '--reponse-second-plan', 'ici'], cwd);
+  if (usage.code !== 2 || !/demandent --appliquer/.test(usage.sortie)) return `sans --appliquer : refus d'usage attendu : ${usage.sortie}`;
+  const valeur = lancer(PROCHAINE_ACTION, ['P2', '--appliquer', '--reponse-second-plan', 'ailleurs'], cwd);
+  if (valeur.code !== 2 || !/attend ici ou copie/.test(valeur.sortie)) return `valeur inconnue : refus attendu : ${valeur.sortie}`;
+  return null;
+});
+
+cas('P22/T4 réponse `copie` → dossier frère sur plan/P2, poussée (amont origin/plan/P2), réglages locaux et fichiers listés copiés ; `ouvrir-copie` dit où ouvrir la conversation et ce qui reste à faire', () => {
+  const { cwd, bare, copie } = deuxPlans('workflow-p22s3-copie-');
+  paApp(cwd, 'P1');
+  const mainAvant = teteDistante(bare, 'main');
+  const headAvant = gitSortie(cwd, 'rev-parse', 'HEAD');
+  const r = paApp(cwd, 'P2', ['--reponse-second-plan', 'copie']);
+  if (r.code !== 0 || r.action?.action !== 'ouvrir-copie') return `ouvrir-copie attendu : ${r.sortie}`;
+  if (!memeDossier(r.action.dossier, copie)) return `dossier frère ${copie} attendu, reçu ${r.action.dossier}`;
+  if (!existsSync(join(copie, 'plans', 'P2', 'index.md'))) return 'la copie doit porter le dépôt';
+  if (!lstatSync(join(copie, '.git')).isFile()) return 'la copie est un worktree lié (.git en fichier), pas un clone';
+  if (gitSortie(copie, 'rev-parse', '--abbrev-ref', 'HEAD') !== 'plan/P2') return 'la copie est sur plan/P2';
+  if (amontDe(cwd, 'plan/P2') !== 'origin/plan/P2') return `amont origin/plan/P2 attendu, reçu ${amontDe(cwd, 'plan/P2')}`;
+  if (teteDistante(bare, 'plan/P2') !== gitSortie(copie, 'rev-parse', 'HEAD')) return 'plan/P2 poussée sur origin attendue';
+  if (teteDistante(bare, 'main') !== mainAvant || gitSortie(cwd, 'rev-parse', 'HEAD') !== headAvant) return 'main (locale et distante) inchangée';
+  if (readFileSync(join(copie, '.claude', 'settings.local.json'), 'utf8') !== '{ "local": true }\n' || !existsSync(join(copie, '.env.local'))) return 'settings.local.json et .env.local (copie-plan.json) copiés attendus';
+  for (const m of ['copie de P2 : branche plan/P2 créée depuis origin/main', 'copie de P2 : branche plan/P2 poussée, amont origin/plan/P2', 'copie de P2 : .claude/settings.local.json copié du dossier principal', 'copie de P2 : .env.local copié du dossier principal']) {
+    if (!r.appliques.includes(m)) return `journal sans « ${m} » : ${JSON.stringify(r.appliques)}`;
+  }
+  if (!r.appliques.some((l) => /^copie de P2 : dossier .*-P2 créé \(git worktree add, branche plan\/P2\)$/.test(l))) return `journal sans la création du dossier : ${JSON.stringify(r.appliques)}`;
+  if (JSON.stringify(r.action.manquants) !== JSON.stringify(['node_modules/'])) return `hors git absents de la copie : [node_modules/] attendu, reçu ${JSON.stringify(r.action.manquants)}`;
+  const lignes = r.action.texte.split('\n');
+  if (lignes[0] !== `ouvrir-copie — P2 : ${r.action.dossier}`) return `première ligne : ${lignes[0]}`;
+  for (const m of [
+    `   P2 s'exécute dans \`${r.action.dossier}\` : ouvre la conversation dans ce dossier.`,
+    '   Puis y lancer `/orchestrer-plan P2` : le plan avance sur la branche plan/P2, poussée à chaque session, et se fusionne dans `main` à sa clôture.',
+    "   Le moteur n'ouvre aucune conversation à ta place : rien ne tourne dans la copie tant que tu ne l'y as pas ouverte.",
+    '   Reste à ta charge dans la copie : réinstaller les dépendances du projet (elles ne sont pas copiées),',
+    '   et fournir les fichiers hors git absents de la copie (ou les lister dans `.claude/copie-plan.json`, le moteur les copie) : node_modules/.',
+  ]) if (!lignes.includes(m)) return `texte sans « ${m} » :\n${r.action.texte}`;
+  if (/Dépôt source/.test(r.action.texte)) return 'un projet vendoré n\'a pas la ligne du dépôt source';
+  const reg = lireRegistre(cwd);
+  if (!memeDossier(reg.find((e) => e.plan === 'P2')?.copie ?? '', copie)) return `registre du principal : P2 en copie attendu : ${JSON.stringify(reg)}`;
+  if (!depotPropre(cwd) || !depotPropre(copie)) return 'les deux arbres restent propres';
+  return null;
+});
+
+cas('P22/T4 création interrompue — branche seule, copie sans push, push sans fichiers, push refusé (hors ligne) — puis rappel → terminée sans erreur ; lecture seule : `ouvrir-copie` à recréer', () => {
+  const complete = (cwd, bare, copie) => {
+    if (!existsSync(join(copie, 'plans', 'P2', 'index.md')) || amontDe(cwd, 'plan/P2') !== 'origin/plan/P2' || teteDistante(bare, 'plan/P2') === null) return 'copie, amont et branche distante attendus';
+    if (!existsSync(join(copie, '.claude', 'settings.local.json')) || !existsSync(join(copie, '.env.local'))) return 'fichiers locaux copiés attendus';
+    return null;
+  };
+  // (a) Branche seule.
+  const a = deuxPlans('workflow-p22s3-rep-a-');
+  git(a.cwd, 'branch', '--no-track', 'plan/P2', 'origin/main');
+  const lecture = pa(a.cwd, 'P2');
+  if (lecture.action?.action !== 'ouvrir-copie' || lecture.action.aRecreer !== true || !lecture.action.texte.includes(`\`node ${SCRIPT_PA} P2 --appliquer\` la recrée`)) return `lecture seule : ouvrir-copie à recréer attendu : ${lecture.sortie}`;
+  if (existsSync(a.copie)) return 'la lecture seule ne crée rien';
+  const ra = paApp(a.cwd, 'P2');
+  if (ra.code !== 0 || ra.action?.action !== 'ouvrir-copie') return `(a) ouvrir-copie attendu : ${ra.sortie}`;
+  if (ra.appliques.some((l) => /branche plan\/P2 créée/.test(l))) return `(a) la branche existante n'est pas recréée : ${JSON.stringify(ra.appliques)}`;
+  const ka = complete(a.cwd, a.bare, a.copie);
+  if (ka) return `(a) ${ka}`;
+  // (b) Copie sans push.
+  const b = deuxPlans('workflow-p22s3-rep-b-');
+  git(b.cwd, 'branch', '--no-track', 'plan/P2', 'origin/main');
+  git(b.cwd, 'worktree', 'add', '-q', b.copie, 'plan/P2');
+  const rb = paApp(b.cwd, 'P2');
+  if (rb.action?.action !== 'ouvrir-copie' || rb.appliques.some((l) => /créé \(git worktree add/.test(l)) || !rb.appliques.includes('copie de P2 : branche plan/P2 poussée, amont origin/plan/P2')) return `(b) seul le push et les fichiers attendus : ${JSON.stringify(rb.appliques)}`;
+  const kb = complete(b.cwd, b.bare, b.copie);
+  if (kb) return `(b) ${kb}`;
+  // (c) Push sans fichiers.
+  const c = deuxPlans('workflow-p22s3-rep-c-');
+  git(c.cwd, 'branch', '--no-track', 'plan/P2', 'origin/main');
+  git(c.cwd, 'worktree', 'add', '-q', c.copie, 'plan/P2');
+  git(c.cwd, 'push', '-q', '-u', 'origin', 'plan/P2');
+  const rc = paApp(c.cwd, 'P2');
+  if (rc.action?.action !== 'ouvrir-copie' || JSON.stringify(rc.appliques) !== JSON.stringify(['copie de P2 : .claude/settings.local.json copié du dossier principal', 'copie de P2 : .env.local copié du dossier principal'])) return `(c) seuls les fichiers attendus : ${JSON.stringify(rc.appliques)}`;
+  const kc = complete(c.cwd, c.bare, c.copie);
+  if (kc) return `(c) ${kc}`;
+  // (d) Hors ligne : distant injoignable — fetch et push échouent ; la copie existe, le push est repris au rappel.
+  const d = deuxPlans('workflow-p22s3-rep-d-');
+  paApp(d.cwd, 'P1');
+  git(d.cwd, 'remote', 'set-url', 'origin', join(d.bare, 'injoignable'));
+  const hors = paApp(d.cwd, 'P2', ['--reponse-second-plan', 'copie']);
+  if (hors.action?.options?.source !== 'ecriture-echec' || hors.action.options.geste !== 'git push') return `(d) question ecriture-echec (git push) attendue : ${hors.sortie}`;
+  if (!hors.appliques.some((l) => l.startsWith('copie de P2 : git fetch impossible'))) return `(d) fetch manqué nommé attendu : ${JSON.stringify(hors.appliques)}`;
+  if (!existsSync(join(d.copie, 'plans', 'P2', 'index.md'))) return '(d) la copie est créée avant le push manqué';
+  git(d.cwd, 'remote', 'set-url', 'origin', d.bare);
+  const rd = paApp(d.cwd, 'P2');
+  if (rd.code !== 0 || rd.action?.action !== 'ouvrir-copie' || !rd.appliques.includes('copie de P2 : branche plan/P2 poussée, amont origin/plan/P2')) return `(d) rappel en ligne : push repris attendu : ${rd.sortie}`;
+  const kd = complete(d.cwd, d.bare, d.copie);
+  if (kd) return `(d) ${kd}`;
+  return null;
+});
+
+cas('P22/T4 plan en copie relancé dans le dossier principal → `ouvrir-copie`, aucun lancer, aucun geste ; `--reponse-second-plan ici` refusé', () => {
+  const { cwd, copie } = deuxPlans('workflow-p22s3-relance-');
+  paApp(cwd, 'P1');
+  paApp(cwd, 'P2', ['--reponse-second-plan', 'copie']);
+  const head = gitSortie(cwd, 'rev-parse', 'HEAD');
+  for (const r of [pa(cwd, 'P2'), paApp(cwd, 'P2')]) {
+    if (r.action?.action !== 'ouvrir-copie' || !memeDossier(r.action.dossier, copie) || r.action.aRecreer) return `ouvrir-copie vers ${copie} attendu : ${r.sortie}`;
+    if (r.appliques?.length > 0) return `aucun geste attendu (copie complète) : ${JSON.stringify(r.appliques)}`;
+  }
+  if (gitSortie(cwd, 'rev-parse', 'HEAD') !== head) return 'aucun commit dans le principal';
+  const ici = lancer(PROCHAINE_ACTION, ['P2', '--appliquer', '--reponse-second-plan', 'ici'], cwd);
+  if (ici.code !== 2 || !/P2 a déjà sa copie/.test(ici.sortie)) return `ici refusé (code 2) attendu : ${ici.sortie}`;
+  return null;
+});
+
+cas('P22/T4 `.git` du dossier principal en fichier → question `second-plan` à l\'option `ici` seule (motif rapatrier-git) ; `--reponse-second-plan copie` refusé', () => {
+  const { cwd } = deuxPlans('workflow-p22s3-gitfile-', { gitfile: true, origin: false });
+  paApp(cwd, 'P1');
+  const v = verifierQuestion(paApp(cwd, 'P2'), {
+    source: 'second-plan', entete: 'P2',
+    question: 'P1 est déjà commencé dans ce dossier et une copie de P2 n\'est pas possible ici : lancer P2 à côté ?',
+    options: [OPTION_ICI(1)],
+    reste: 'rien',
+    contient: ['le `.git` du dossier principal est un fichier (dossier Git déplacé)', '/rapatrier-git.mjs --appliquer '],
+    absent: ['Dans une copie'],
+  });
+  if (v) return v;
+  const r = lancer(PROCHAINE_ACTION, ['P2', '--appliquer', '--reponse-second-plan', 'copie'], cwd);
+  if (r.code !== 2 || !/\.git` du dossier principal est un fichier/.test(r.sortie)) return `copie refusée (code 2) attendue : ${r.sortie}`;
+  if (existsSync(`${cwd}-P2`)) return 'aucune copie créée';
+  return null;
+});
+
 // ── Contrat de lecture : première ligne `<action> — …`, sur toutes les actions rendues ci-dessus ────
 
 cas('P20/T8 contrat : chaque action rendue par les cas du moteur porte `texte`, première ligne `<action> — …` (ou nue : pousser, fini, cloturer)', () => {
@@ -5664,7 +5928,7 @@ cas('P20/T8 contrat : chaque action rendue par les cas du moteur porte `texte`, 
     }
   }
   const vues = new Set(ACTIONS_VUES.map((a) => a.action));
-  const attendues = ['lancer', 'verifier-premisse', 'reprendre', 'enqueter', 'relancer-interrompue', 'relire', 'pousser', 'validation-humaine', 'question', 'fini', 'cloturer', 'valider-n0', 'transmettre', 'attendre'];
+  const attendues = ['lancer', 'verifier-premisse', 'reprendre', 'enqueter', 'relancer-interrompue', 'relire', 'pousser', 'validation-humaine', 'question', 'fini', 'cloturer', 'valider-n0', 'transmettre', 'attendre', 'ouvrir-copie'];
   const manquantes = attendues.filter((x) => !vues.has(x));
   if (manquantes.length) return `actions jamais rendues par les cas du moteur (donc jamais contrôlées) : ${manquantes.join(', ')}`;
   return null;
