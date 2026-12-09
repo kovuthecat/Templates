@@ -22,7 +22,7 @@
 
 import { appendFileSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { lireEntree, repertoireProjet, estUnDepot, racineDepot, riendafaire } from './lib.mjs';
+import { lireEntree, repertoireProjet, estUnDepot, racineDuPlan, riendafaire } from './lib.mjs';
 
 const entree = await lireEntree();
 const cwd = repertoireProjet(entree);
@@ -35,7 +35,8 @@ const vers = entree.to_model;
 // Champs absents (contrat non tenu, autre version) ou changement nul : rien à dire.
 if (!de || !vers || de === vers) riendafaire();
 
-const racine = racineDepot(cwd);
+// Copie de plan : le journal reste dans la copie (sinon il apparaît non suivi dans le dossier principal).
+const racine = racineDuPlan(cwd);
 if (racine === null) riendafaire(); // racine introuvable : jamais une exception, jamais un journal orphelin
 
 try {

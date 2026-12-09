@@ -9,6 +9,10 @@
 //      (index, plus ce que les `git add` de la même commande vont y mettre) — jamais celui de
 //      l'arbre de travail, qu'un `git add` sélectif suivi d'un gros commit ferait mentir.
 //
+// Copie de plan (P22) : un worktree frère sur `plan/P<n>` est un mode normal — commit de tâche et push de
+// `plan/P<n>` y passent comme ailleurs (sonde M1) ; seul le worktree d'un dépôt à `.git` déplacé reste
+// refusé (règle 2). La voie express y lit les zones des plans en copie sur leur branche (`zonesOuvertes`).
+//
 // Ces règles tolèrent des OPTIONS GLOBALES avant la sous-commande (`git -C <dir> commit`,
 // `git -c user.name=x commit`) : sans ce préfixe dans le motif, ces variantes passaient sous la
 // regex (T2, P10/S1) — un simple `-C .` suffisait à contourner le refus.

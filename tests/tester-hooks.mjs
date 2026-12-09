@@ -21,7 +21,7 @@
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync, existsSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, dirname, resolve } from 'node:path';
+import { join, dirname, resolve, basename } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
 import {
@@ -1283,6 +1283,203 @@ cas('posttooluse-format : silencieux sans prettier configuré', () => {
   writeFileSync(fichier, 'const x=1\n');
   const s = lancerHook('posttooluse-format.mjs', { cwd: repo, tool_input: { file_path: fichier } });
   return s === '' ? null : `attendu vide (silencieux), reçu: ${s}`;
+});
+
+// ── Copie de plan (P22/S4) ───────────────────────────────────────────────────
+// Un VRAI worktree frère créé par `git worktree add -b plan/P2 … origin/main`, distant = dépôt nu. Un
+// dépôt ordinaire sur une branche nommée `plan/P2` ne traverserait jamais `worktreeLie`, la branche de
+// code en cause : il ne prouverait rien (anti-raccourci de T6) — un seul cas en fait le témoin inverse.
+function poserPlanN(repo, n, lignes) {
+  mkdirSync(join(repo, 'plans', `P${n}`), { recursive: true });
+  writeFileSync(
+    join(repo, 'plans', `P${n}`, 'index.md'),
+    `# Plan P${n} — test\n\n## Sessions\n` +
+      '| Session | Tâches | Titre | Modèle | Effort | Env. | Dépend de | Zone modifiée | Statut |\n' +
+      '| --- | --- | --- | --- | --- | --- | --- | --- | --- |\n' +
+      lignes.join('\n') + '\n',
+  );
+}
+
+// P1 (Opus) reste dans le dossier principal ; P2 (Sonnet) s'exécute dans la copie `<dépôt>-P2`.
+// `amontPlan` : la copie a poussé `plan/P2` avec `-u` (sinon son amont est `origin/main`, état à la création).
+function depotAvecCopieDePlan({ amontPlan = false } = {}) {
+  const repo = creerDepotAvecRemote();
+  const git = (...args) => execFileSync('git', args, { cwd: repo, stdio: 'pipe', encoding: 'utf8' });
+  poserPlanN(repo, 1, ['| [S1](S1.md) | T1 | … | Opus | high | — | — | `zone-p1/` | [ ] |']);
+  poserPlanN(repo, 2, ['| [S1](S1.md) | T2 | … | Sonnet | medium | — | — | `zone-p2/` | [ ] |']);
+  git('add', 'plans');
+  git('commit', '-q', '-m', 'plans');
+  git('push', '-q', 'origin', 'main');
+  const copie = join(dirname(repo), `${basename(repo)}-P2`);
+  git('worktree', 'add', '-q', '-b', 'plan/P2', copie, 'origin/main');
+  dossiersACommitter.push(copie);
+  const gitC = (...args) => execFileSync('git', args, { cwd: copie, stdio: 'pipe', encoding: 'utf8' });
+  if (amontPlan) gitC('push', '-q', '-u', 'origin', 'plan/P2');
+  return { repo, copie, git, gitC };
+}
+
+const commitDeTache = (cwd, fichier, message = 'feat: tâche\n\nPlan: P2/S1/T2') => {
+  mkdirSync(dirname(join(cwd, fichier)), { recursive: true });
+  writeFileSync(join(cwd, fichier), `${randomUUID()}\n`);
+  execFileSync('git', ['add', fichier], { cwd, stdio: 'pipe' });
+  execFileSync('git', ['commit', '-q', '-m', message], { cwd, stdio: 'pipe' });
+};
+const stopDe = (cwd) => lancerHook('stop-contexte.mjs', { cwd, session_id: randomUUID() });
+const CHEMIN_BRANCHE = /alors que l'intégration se fait sur/;
+
+cas('copie de plan : SessionStart muet sur « branche ≠ main », dit « copie du plan P2 », fusion à la clôture', () => {
+  const { copie } = depotAvecCopieDePlan({ amontPlan: true });
+  const s = lancerHook('sessionstart-contexte.mjs', { cwd: copie });
+  if (CHEMIN_BRANCHE.test(s)) return `avertissement de branche présent dans la copie: ${s}`;
+  return /Copie du plan P2.*plan\/P2.*clôture/.test(s) ? null : `ligne « copie du plan » absente, reçu: ${s || '(vide)'}`;
+});
+
+cas('copie de plan : témoin — dépôt ORDINAIRE sur une branche plan/P2 garde l’avertissement (pas une copie)', () => {
+  const repo = creerDepotAvecRemote();
+  execFileSync('git', ['checkout', '-q', '-b', 'plan/P2'], { cwd: repo, stdio: 'pipe' });
+  const s = lancerHook('sessionstart-contexte.mjs', { cwd: repo });
+  if (/Copie du plan/.test(s)) return `dépôt ordinaire pris pour une copie: ${s}`;
+  return CHEMIN_BRANCHE.test(s) ? null : `avertissement de branche disparu hors copie: ${s || '(vide)'}`;
+});
+
+cas('copie de plan : main avance sur origin → une ligne d’information, pas d’alerte « en retard »', () => {
+  const { repo, copie, git } = depotAvecCopieDePlan({ amontPlan: true });
+  writeFileSync(join(repo, 'avance.md'), 'x\n');
+  git('add', 'avance.md');
+  git('commit', '-q', '-m', 'main avance');
+  git('push', '-q', 'origin', 'main');
+  const s = lancerHook('sessionstart-contexte.mjs', { cwd: copie });
+  if (/En retard de|Dépôt en retard/.test(s)) return `alerte de retard dans la copie: ${s}`;
+  return /origin\/main` a avancé de 1 commit/.test(s) ? null : `information de retard absente, reçu: ${s || '(vide)'}`;
+});
+
+cas('copie de plan : amont resté origin/main (création) → pas de « retard » ni de « pull --rebase »', () => {
+  const { repo, copie, git } = depotAvecCopieDePlan(); // upstream = origin/main
+  writeFileSync(join(repo, 'avance.md'), 'x\n');
+  git('add', 'avance.md');
+  git('commit', '-q', '-m', 'main avance');
+  git('push', '-q', 'origin', 'main');
+  const s = lancerHook('sessionstart-contexte.mjs', { cwd: copie });
+  if (/pull --rebase|Dépôt en retard|En retard de/.test(s)) return `alerte d'un dépôt ordinaire dans la copie: ${s}`;
+  return /a avancé de 1 commit/.test(s) ? null : `information absente, reçu: ${s || '(vide)'}`;
+});
+
+cas('copie de plan : alerte de modèle du plan de la copie (P2 → sonnet), pas de P1 (opus)', () => {
+  const { copie } = depotAvecCopieDePlan({ amontPlan: true });
+  const opus = lancerHook('sessionstart-contexte.mjs', { cwd: copie, model: 'claude-opus-5-5' });
+  if (!/lancée en opus, la prochaine session du plan demande sonnet\*\* \(P2\/S1/.test(opus)) return `alerte P2 absente, reçu: ${opus}`;
+  const sonnet = lancerHook('sessionstart-contexte.mjs', { cwd: copie, model: 'claude-sonnet-5-5' });
+  return /lancée en/.test(sonnet) ? `alerte de P1 dans la copie: ${sonnet}` : null;
+});
+
+cas('copie de plan : dossier principal → alerte de modèle du plan SANS copie (P1 → opus), jamais celui de P2', () => {
+  const { repo } = depotAvecCopieDePlan({ amontPlan: true });
+  const sonnet = lancerHook('sessionstart-contexte.mjs', { cwd: repo, model: 'claude-sonnet-5-5' });
+  if (!/lancée en sonnet, la prochaine session du plan demande opus\*\* \(P1\/S1/.test(sonnet)) return `alerte P1 absente, reçu: ${sonnet}`;
+  const opus = lancerHook('sessionstart-contexte.mjs', { cwd: repo, model: 'claude-opus-5-5' });
+  return /lancée en/.test(opus) ? `alerte de P2 dans le dossier principal: ${opus}` : null;
+});
+
+cas('copie de plan : pretooluse-git accepte le commit de tâche et le push de plan/P2, refuse toujours git add -A', () => {
+  const { copie } = depotAvecCopieDePlan({ amontPlan: true });
+  const bash = (command) => lancerHook('pretooluse-git.mjs', { cwd: copie, tool_name: 'Bash', tool_input: { command } });
+  const commit = bash('git add zone-p2/c.txt && git commit -m "feat: x\n\nPlan: P2/S1/T2"');
+  if (commit !== '') return `commit de tâche refusé dans la copie: ${commit}`;
+  const push = bash('git push origin plan/P2');
+  if (push !== '') return `push de plan/P2 refusé: ${push}`;
+  return estRefus(bash('git add -A')) ? null : 'git add -A accepté dans la copie';
+});
+
+cas('copie de plan : Stop bloque un commit non poussé en nommant plan/P2, muet une fois la branche poussée', () => {
+  const { copie, gitC } = depotAvecCopieDePlan({ amontPlan: true });
+  commitDeTache(copie, 'zone-p2/a.txt');
+  const avant = stopDe(copie);
+  if (!estBloque(avant) || !/origin\/plan\/P2/.test(avant) || !/git push origin plan\/P2/.test(avant)) {
+    return `blocage nommant la branche attendu, reçu: ${avant || '(vide)'}`;
+  }
+  gitC('push', '-q', 'origin', 'plan/P2');
+  const apres = stopDe(copie);
+  return apres === '' ? null : `Stop non muet après le push: ${apres}`;
+});
+
+cas('copie de plan : amont resté origin/main — jamais le faux « remote injoignable », bloque « non poussée » puis se tait', () => {
+  const { copie, gitC } = depotAvecCopieDePlan(); // branche jamais poussée, amont = origin/main
+  commitDeTache(copie, 'zone-p2/a.txt');
+  const avant = stopDe(copie);
+  if (/injoignable/.test(avant)) return `faux message d'un remote injoignable: ${avant}`;
+  if (!estBloque(avant) || !/plan\/P2/.test(avant)) return `blocage « branche plan/P2 non poussée » attendu, reçu: ${avant || '(vide)'}`;
+  gitC('push', '-q', 'origin', 'plan/P2'); // sans -u : l'amont configuré reste origin/main
+  const apres = stopDe(copie);
+  if (/injoignable/.test(apres)) return `faux message après push: ${apres}`;
+  return apres === '' ? null : `Stop non muet après push de la branche: ${apres}`;
+});
+
+cas('copie de plan : Stop — un dossier principal sale ne compte pas dans la copie (règle « code sans suivi »)', () => {
+  const { repo, copie } = depotAvecCopieDePlan({ amontPlan: true });
+  writeFileSync(join(repo, 'src.js'), 'x\n');
+  execFileSync('git', ['add', 'src.js'], { cwd: repo, stdio: 'pipe' });
+  const s = stopDe(copie);
+  return s === '' ? null : `fichiers du dossier principal comptés dans la copie: ${s}`;
+});
+
+cas('copie de plan : revuesManquantes ne lit que les commits de la copie, et sa fiche d’échec y est écrite', () => {
+  const { repo, copie, gitC } = depotAvecCopieDePlan({ amontPlan: true });
+  const depuis = gitC('rev-parse', 'HEAD').trim();
+  commitDeTache(copie, 'zone-p2/a.js');
+  // Un commit de code du dossier principal (autre plan) n'est pas de la branche de la copie.
+  commitDeTache(repo, 'zone-p1/b.js', 'feat: autre\n\nPlan: P1/S1/T1');
+  const manquantes = revuesManquantes(copie, depuis);
+  if (manquantes.join(',') !== 'P2/S1') return `attendu seulement P2/S1, reçu: ${manquantes.join(', ') || '(aucune)'}`;
+  mkdirSync(join(copie, 'plans', 'P2'), { recursive: true });
+  writeFileSync(join(copie, 'plans', 'P2', 'S1.echec.md'), '# échec\n');
+  const apres = revuesManquantes(copie, depuis);
+  return apres.length === 0 ? null : `fiche d'échec de la copie ignorée (lue dans le principal ?): ${apres.join(', ')}`;
+});
+
+cas('copie de plan : postmodelswitch-journal écrit dans la copie, pas dans le dossier principal', () => {
+  const { repo, copie } = depotAvecCopieDePlan({ amontPlan: true });
+  lancerHook('postmodelswitch-journal.mjs', {
+    cwd: copie, session_id: 'test-' + randomUUID(), from_model: 'claude-sonnet-5-5', to_model: 'claude-opus-5-5',
+  });
+  if (!existsSync(join(copie, '.claude', 'journal-modeles.jsonl'))) return 'journal absent de la copie';
+  return existsSync(join(repo, '.claude', 'journal-modeles.jsonl')) ? 'journal écrit dans le dossier principal' : null;
+});
+
+// ── Copie de plan : signalements et voie express côté dossier principal (P22/S4/T7) ──
+cas('copie de plan : voie express refusée sur un fichier de la zone d’un plan en copie (index lu sur la branche)', () => {
+  const { repo, copie, gitC } = depotAvecCopieDePlan({ amontPlan: true });
+  // La session S2 et sa zone n'existent QUE sur la branche du plan : le disque du principal ne les connaît pas.
+  const index = join(copie, 'plans', 'P2', 'index.md');
+  writeFileSync(index, readFileSync(index, 'utf8') + '| [S2](S2.md) | T3 | … | Sonnet | medium | — | — | `zone-p2b/` | [ ] |\n');
+  gitC('add', 'plans/P2/index.md');
+  gitC('commit', '-q', '-m', 'plan(P2): S2');
+  mkdirSync(join(repo, 'zone-p2b'), { recursive: true });
+  mkdirSync(join(repo, 'ailleurs'), { recursive: true });
+  writeFileSync(join(repo, 'zone-p2b', 'a.txt'), 'x\n');
+  writeFileSync(join(repo, 'ailleurs', 'b.txt'), 'x\n');
+  const bash = (command) => lancerHook('pretooluse-git.mjs', { cwd: repo, tool_name: 'Bash', tool_input: { command } });
+  const dedans = bash('git add zone-p2b/a.txt && git commit -m "fix: x\n\nExpress : cause"');
+  if (!estRefus(dedans) || !/zone d'un plan ouvert/.test(dedans)) return `refus de zone attendu, reçu: ${dedans || '(vide)'}`;
+  const dehors = bash('git add ailleurs/b.txt && git commit -m "fix: y\n\nExpress : cause"');
+  return dehors === '' ? null : `voie express refusée hors de toute zone: ${dehors}`;
+});
+
+cas('copie de plan : le dossier principal signale la copie vivante, puis « à retirer » une fois Clos poussé sur main', () => {
+  const { repo, copie, gitC } = depotAvecCopieDePlan({ amontPlan: true });
+  const vivante = lancerHook('sessionstart-contexte.mjs', { cwd: repo });
+  if (!new RegExp(`P2 s'exécute dans .*${basename(copie)}`).test(vivante)) return `signalement de la copie absent, reçu: ${vivante}`;
+  if (/à retirer/.test(vivante)) return `« à retirer » signalé avant la clôture: ${vivante}`;
+  // Clôture : Clos sur la branche, puis un même commit poussé vers plan/P2 ET main.
+  const index = join(copie, 'plans', 'P2', 'index.md');
+  writeFileSync(index, readFileSync(index, 'utf8').replace(/# Plan P2 — test\r?\n/, '$&\nClos : 2026-12-09\n'));
+  gitC('add', 'plans/P2/index.md');
+  gitC('commit', '-q', '-m', 'cloture(P2)');
+  gitC('push', '-q', 'origin', 'plan/P2:main', 'plan/P2:plan/P2');
+  const close = lancerHook('sessionstart-contexte.mjs', { cwd: repo });
+  if (!/Copie de P2 à retirer.*--retirer-copies/.test(close)) return `« à retirer » absent, reçu: ${close}`;
+  // Le dossier de la copie ne se signale pas à lui-même.
+  const dedans = lancerHook('sessionstart-contexte.mjs', { cwd: copie });
+  return /à retirer|s'exécute dans/.test(dedans) ? `signalement dans la copie elle-même: ${dedans}` : null;
 });
 
 // ── Nettoyage et verdict ─────────────────────────────────────────────────────

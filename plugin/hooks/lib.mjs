@@ -250,6 +250,82 @@ export function racineIntrouvable(cwd) {
   return racineDepot(cwd) === null;
 }
 
+// ── Copie de plan (P22) ───────────────────────────────────────────────────────────────────────────
+// Un plan lancé pendant qu'un autre tourne s'exécute dans un worktree frère sur la branche
+// `plan/P<n>` (`docs/decisions/2026-12-09-plans-en-parallele-une-copie-par-plan.md`). `racineDepot`
+// y rend le dossier PRINCIPAL (sonde `docs/analyses/2026-12-09-sonde-copie-de-plan.md`, M1) : son sens
+// ne change pas — il vaut pour les copies de SESSION (`.claude/worktrees/agent-*`). Ce qui concerne la
+// copie elle-même passe par les fonctions ci-dessous.
+
+/** Racine de l'arbre de travail du dossier COURANT (`--show-toplevel`), copie de plan comprise —
+ *  contrairement à `racineDepot`, qui rend le dossier principal. `null` hors dépôt. */
+export function racineArbre(cwd) {
+  return git(cwd, 'rev-parse', '--path-format=absolute', '--show-toplevel') || null;
+}
+
+/** `{ plan: 'P<n>', branche: 'plan/P<n>' }` si `cwd` est une copie de plan : un worktree LIÉ, de racine
+ *  connue, sur la branche `plan/P<n>`. Un dépôt ordinaire qui se trouve sur une branche de ce nom n'en
+ *  est pas une (c'est le dossier principal : l'avertissement de branche y reste juste). `null` sinon. */
+export function copieDePlan(cwd) {
+  if (!estUnDepot(cwd) || !worktreeLie(cwd) || racineDepot(cwd) === null) return null;
+  const branche = brancheCourante(cwd);
+  const m = /^plan\/(P\d+)$/.exec(branche ?? '');
+  return m ? { plan: m[1], branche } : null;
+}
+
+/** Racine où lire/écrire le suivi du plan de CE dossier : la copie elle-même quand c'est une copie de
+ *  plan, sinon `racineDepot` (copies de session et dossier principal inchangés). `null` si introuvable. */
+export function racineDuPlan(cwd) {
+  return copieDePlan(cwd) ? racineArbre(cwd) : racineDepot(cwd);
+}
+
+/** Branches de plan connues du dépôt : `Map<'P<n>', ref>` (locale d'abord, sinon `origin/plan/P<n>`). */
+export function branchesDePlan(cwd) {
+  const sortie = git(cwd, 'for-each-ref', '--format=%(refname)', 'refs/heads/plan', 'refs/remotes/origin/plan') || '';
+  const branches = new Map();
+  for (const ref of sortie.split('\n').map((l) => l.trim())) {
+    const m = /^refs\/(heads|remotes\/origin)\/plan\/(P\d+)$/.exec(ref);
+    if (!m) continue;
+    if (m[1] === 'heads' || !branches.has(m[2])) branches.set(m[2], ref);
+  }
+  return branches;
+}
+
+/** Copies de plan vivantes (`git worktree list --porcelain`, branche `plan/P<n>`, dossier présent) :
+ *  `[{ plan, branche, dossier }]`. Jamais d'exception. */
+export function copiesDePlan(cwd) {
+  const sortie = gitBrut(cwd, 'worktree', 'list', '--porcelain');
+  if (!sortie) return [];
+  const copies = [];
+  for (const bloc of sortie.split(/\r?\n\r?\n/)) {
+    const dossier = /^worktree (.+)$/m.exec(bloc)?.[1]?.trim();
+    const branche = /^branch refs\/heads\/(plan\/P\d+)$/m.exec(bloc)?.[1];
+    if (!dossier || !branche || /^prunable/m.test(bloc) || !existsSync(dossier)) continue;
+    copies.push({ plan: branche.slice('plan/'.length), branche, dossier });
+  }
+  return copies;
+}
+
+/** Le plan porte-t-il `Clos :` sur la branche d'intégration DISTANTE (`origin/main`) ? C'est ce qui dit
+ *  qu'une copie de plan a fini son œuvre et n'attend plus que son retrait. `false` au moindre doute. */
+export function planClosSurIntegration(cwd, plan) {
+  const contenu = git(cwd, 'show', `origin/${brancheParDefaut(cwd)}:plans/${plan}/index.md`);
+  return contenu ? Boolean(analyserIndex(contenu).aLigneClos) : false;
+}
+
+/** Position de HEAD par rapport à `origin/plan/P<n>` : même forme que `etatAmont`, mais sur la branche
+ *  du plan et non sur l'amont configuré — une copie créée depuis `origin/main` garde celui-ci comme
+ *  amont tant qu'aucun `push -u` n'a eu lieu (sonde M3.4). `null` si la ref distante n'existe pas. */
+export function etatAmontPlan(cwd, branche) {
+  const amont = `origin/${branche}`;
+  if (git(cwd, 'rev-parse', '--verify', '-q', `refs/remotes/${amont}`) === null) return null;
+  const comptes = git(cwd, 'rev-list', '--left-right', '--count', `${amont}...HEAD`);
+  if (!comptes) return null;
+  const [retard, avance] = comptes.split(/\s+/).map(Number);
+  if (!Number.isFinite(retard) || !Number.isFinite(avance)) return null;
+  return { amont, retard, avance };
+}
+
 /** Marqueur temporaire propre à une session (garde anti-boucle du Stop, repère HEAD du
  *  SessionStart). Même clé pour les deux hooks : c'est ce qui les relie d'un bout à l'autre. */
 export function repereSession(entree, cwd, suffixe) {
@@ -307,7 +383,10 @@ export function revuesManquantes(cwd, depuis, debut = null) {
   // Racine introuvable (worktree lié d'un dépôt à `.git` déplacé) : rien à signaler, jamais une
   // exception — ce contrôle appartient à l'arbre principal, pas à un worktree qui ne devrait de
   // toute façon pas exister sous une vague (`racineIntrouvable` fait déjà refuser commit/push).
-  const racine = racineDepot(cwd);
+  // Dans une copie de plan, la fiche d'échec d'une session de la copie y est écrite : on lit la copie,
+  // pas le dossier principal (`racineDuPlan`). Les commits comptés sont déjà ceux de la branche
+  // (`depuis..HEAD`, HEAD de la copie).
+  const racine = racineDuPlan(cwd);
   if (racine === null) return [];
 
   const messages = commits.map((sha) => git(cwd, 'log', '-1', '--format=%B', sha) || '').join('\n');
@@ -363,7 +442,7 @@ export function familleModele(valeur) {
  *  illisible → tableau vide. Ce qui s'appuie dessus signale un écart, il n'invente jamais une
  *  session. */
 function toutesLesSessions(cwd) {
-  const racine = racineDepot(cwd);
+  const racine = racineDuPlan(cwd);
   if (racine === null) return []; // racine introuvable : rien à signaler, jamais une exception
   const dossierPlans = join(racine, 'plans');
   if (!existsSync(dossierPlans)) return [];
@@ -373,16 +452,28 @@ function toutesLesSessions(cwd) {
   } catch {
     return [];
   }
+  // Un plan qui s'exécute dans une copie coche son avancement SUR SA BRANCHE : l'index du dossier
+  // lu ici n'en porte que l'état de la création. Pour ce plan-là, l'index fait foi sur la branche
+  // `plan/P<x>` — sauf le plan de CE dossier (la copie lit son propre disque) et sauf une branche déjà
+  // contenue dans HEAD (rien à y gagner : le disque a tout).
+  const propre = copieDePlan(cwd)?.plan ?? null;
+  const branches = branchesDePlan(cwd);
   const out = [];
   for (const plan of entrees) {
     if (!/^P\d+$/.test(plan)) continue;
     const index = join(dossierPlans, plan, 'index.md');
     if (!existsSync(index)) continue;
-    let contenu;
-    try {
-      contenu = readFileSync(index, 'utf8');
-    } catch {
-      continue;
+    let contenu = null;
+    const ref = plan !== propre ? branches.get(plan) : null;
+    if (ref && git(cwd, 'merge-base', '--is-ancestor', ref, 'HEAD') === null) {
+      contenu = git(cwd, 'show', `${ref}:plans/${plan}/index.md`);
+    }
+    if (contenu === null) {
+      try {
+        contenu = readFileSync(index, 'utf8');
+      } catch {
+        continue;
+      }
     }
     // Le lecteur unique (`bin/lire-index.mjs`, vendoré à côté de hooks/) : même table, mêmes colonnes
     // par position, même statut que le moteur et le vérificateur.
@@ -423,7 +514,17 @@ export function sessionsOuvertes(cwd) {
  *  ouvertes taisait l'écart dès qu'un vieux plan dormant demandait la même famille (incident
  *  EBM-MSPv2 2026-10-05 : P7/S3 Opus lancée en Sonnet, P4/P5 en Sonnet ouverts). */
 export function prochaineSession(cwd) {
-  const ouvertes = sessionsOuvertes(cwd);
+  let ouvertes = sessionsOuvertes(cwd);
+  // Dans une copie de plan, le plan courant est celui de la branche, pas le plus récent ; dans le
+  // dossier principal, un plan qui a sa copie s'exécute ailleurs (autre conversation, autre modèle) :
+  // l'écarter, sinon son modèle serait annoncé à une session qui travaille un autre plan.
+  const copie = copieDePlan(cwd);
+  if (copie) {
+    ouvertes = ouvertes.filter((s) => s.plan === copie.plan);
+  } else {
+    const avecCopie = branchesDePlan(cwd);
+    ouvertes = ouvertes.filter((s) => !avecCopie.has(s.plan));
+  }
   if (ouvertes.length === 0) return null;
   const plus = Math.max(...ouvertes.map((s) => Number(s.plan.slice(1))));
   return ouvertes.find((s) => s.plan === `P${plus}`) ?? null;

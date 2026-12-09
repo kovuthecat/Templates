@@ -18,6 +18,9 @@
 // vérifications 1 à 3 n'ont pas d'objet — commit et push y sont refusés par défaut
 // (`pretooluse-git.mjs`). Seuls les plafonds restent.
 //
+// Copie de plan (P22) : la gate de push juge `origin/plan/P<n>` (pas l'amont configuré) et nomme la branche ;
+// elle se tait une fois la branche poussée — y compris après une clôture qui la pousse vers `main` aussi.
+//
 // Exemptions de la gate de push (C3) : pas de remote · racine introuvable · remote injoignable (hors
 // ligne, signalé en avertissement non bloquant, jamais un blocage).
 //
@@ -32,7 +35,7 @@ import {
   lireEntree, repertoireProjet, estUnDepot, fichiersModifies, fichiersSuivisModifies,
   depassements, estFichierDeSuivi, lirePlafonds, repondre, riendafaire,
   racineIntrouvable, repereSession, revuesManquantes, estSessionPlanifiee,
-  git, etatAmont, aUnRemote, brancheCourante, commitsExpress,
+  git, etatAmont, aUnRemote, brancheCourante, commitsExpress, copieDePlan, etatAmontPlan,
 } from './lib.mjs';
 
 const entree = await lireEntree();
@@ -105,7 +108,11 @@ if (!sansRacine) {
   // Sans remote, le contrôle est sans objet (exemption C3) — un dépôt purement local n'a rien où
   // pousser.
   if (aUnRemote(cwd)) {
-    const amont = etatAmont(cwd);
+    // Copie de plan (P22) : le push se juge sur la branche du plan, `origin/plan/P<n>`, jamais sur
+    // l'amont configuré — une copie créée depuis `origin/main` le garde pour amont tant qu'aucun
+    // `push -u` n'a eu lieu, et `git push --dry-run` y échoue (faux « remote injoignable », sonde M3.4).
+    const copie = copieDePlan(cwd);
+    const amont = copie ? etatAmontPlan(cwd, copie.branche) : etatAmont(cwd);
     const modifiesSuivis = fichiersSuivisModifies(cwd);
 
     if (amont === null) {
@@ -143,7 +150,9 @@ if (!sansRacine) {
     } else if (amont.avance > 0 || modifiesSuivis.length > 0) {
       // Hors ligne : un `push --dry-run` qui échoue sur le réseau ne doit jamais coûter un blocage
       // plein — il signale seulement (exemption C3).
-      const dryRun = git(cwd, 'push', '--dry-run');
+      const dryRun = copie
+        ? git(cwd, 'push', '--dry-run', 'origin', copie.branche)
+        : git(cwd, 'push', '--dry-run');
       if (dryRun === null) {
         avertissements.push(
           `Push impossible à vérifier (remote injoignable) — ${amont.avance} commit(s) d'avance ` +
@@ -159,9 +168,15 @@ if (!sansRacine) {
           detail.push(`fichier(s) suivi(s) modifié(s) non commité(s) : ${apercu}`);
         }
         problemes.push(
-          `**Travail non poussé.** ${detail.join(' ; ')} — \`WORKFLOW.md\` §4b : fin de tour qui ` +
-          `rend la main ⇒ arbre propre et poussé. \`git pull --rebase\` puis \`git push\` avant de ` +
-          `rendre la main.`
+          copie
+            ? `**Travail non poussé sur la branche \`${copie.branche}\`.** ${detail.join(' ; ')} — ` +
+              `\`WORKFLOW.md\` §4b : fin de tour qui rend la main ⇒ arbre propre et poussé. ` +
+              `${amont.retard > 0 ? `Intègre d'abord \`${amont.amont}\` (\`git merge\`, jamais de rebase : il ` +
+                'périmerait les preuves N0), puis ' : ''}` +
+              `\`git push origin ${copie.branche}\` avant de rendre la main.`
+            : `**Travail non poussé.** ${detail.join(' ; ')} — \`WORKFLOW.md\` §4b : fin de tour qui ` +
+              `rend la main ⇒ arbre propre et poussé. \`git pull --rebase\` puis \`git push\` avant de ` +
+              `rendre la main.`
         );
       }
     }

@@ -13,6 +13,7 @@ import {
   repereSession, repondre, riendafaire, racineDepot,
   recupererAmont, etatAmont, aUnRemote, brancheCourante, brancheParDefaut,
   familleModele, prochaineSession, derniereVersionPubliee, versionSuperieure,
+  copieDePlan, copiesDePlan, etatAmontPlan, planClosSurIntegration, racineArbre,
 } from './lib.mjs';
 
 const ICI = dirname(fileURLToPath(import.meta.url));
@@ -74,14 +75,29 @@ if (racineIntrouvable(cwd)) {
 // correction est encore gratuite. Un arbre en retard produit un conflit ou, sur un chemin qui pousse
 // en `--force`, écrase du travail déjà publié ; une branche autre que celle d'intégration produit du
 // travail que personne ne voit venir. Muet quand la racine est introuvable : ni pull ni push n'y sont permis.
+// Copie de plan (P22) : un mode normal, pas une dérive. La branche `plan/P<n>` y est voulue, son amont
+// est `origin/plan/P<n>` (jamais `origin/main`, qui n'est que sa base), et `main` n'y est rattrapé qu'à
+// la clôture du plan, par fusion.
+const copie = copieDePlan(cwd);
+if (copie) {
+  lignes.push(
+    `**Copie du plan ${copie.plan}** (branche \`${copie.branche}\`) — fusion dans ` +
+    `\`${brancheParDefaut(cwd)}\` à la clôture du plan, pas avant.`
+  );
+}
+
 if (!racineIntrouvable(cwd) && aUnRemote(cwd)) {
   recupererAmont(cwd);
-  const amont = etatAmont(cwd);
+  const amont = copie ? etatAmontPlan(cwd, copie.branche) : etatAmont(cwd);
   if (amont && amont.retard > 0) {
     lignes.push(
-      `**Dépôt en retard de ${amont.retard} commit(s) sur \`${amont.amont}\`** — rattraper ` +
-      `(\`git pull --rebase\`) AVANT de commencer (\`WORKFLOW.md\` §4b). Travailler sur un arbre en ` +
-      `retard, c'est préparer un conflit ou écraser ce qui a été poussé d'ailleurs.`
+      copie
+        ? `**Branche \`${copie.branche}\` en retard de ${amont.retard} commit(s) sur \`${amont.amont}\`** — ` +
+          `un autre dossier l'a poussée : l'intégrer (\`git merge ${amont.amont}\`, jamais de rebase : il ` +
+          `périmerait les preuves N0) AVANT de commencer.`
+        : `**Dépôt en retard de ${amont.retard} commit(s) sur \`${amont.amont}\`** — rattraper ` +
+          `(\`git pull --rebase\`) AVANT de commencer (\`WORKFLOW.md\` §4b). Travailler sur un arbre en ` +
+          `retard, c'est préparer un conflit ou écraser ce qui a été poussé d'ailleurs.`
     );
   }
   const courante = brancheCourante(cwd);
@@ -95,19 +111,43 @@ if (!racineIntrouvable(cwd) && aUnRemote(cwd)) {
     const retardIntegration = Number(git(cwd, 'rev-list', '--count', `HEAD..${refIntegration}`));
     if (retardIntegration > 0) {
       lignes.push(
-        `**En retard de ${retardIntegration} commit(s) sur \`${refIntegration}\`** ` +
-        `(branche \`${courante ?? 'HEAD détachée'}\`) — intégrer \`${refIntegration}\` AVANT de ` +
-        `commencer (\`WORKFLOW.md\` §4b) : ce qui a été fusionné depuis n'est pas dans cet arbre.`
+        copie
+          // Information, pas alerte : la copie ne rattrape `main` qu'à la clôture (fusion par le moteur).
+          ? `\`${refIntegration}\` a avancé de ${retardIntegration} commit(s) depuis la création de la ` +
+            `copie — rien à faire maintenant, la clôture du plan l'y fusionne.`
+          : `**En retard de ${retardIntegration} commit(s) sur \`${refIntegration}\`** ` +
+            `(branche \`${courante ?? 'HEAD détachée'}\`) — intégrer \`${refIntegration}\` AVANT de ` +
+            `commencer (\`WORKFLOW.md\` §4b) : ce qui a été fusionné depuis n'est pas dans cet arbre.`
       );
     }
   }
-  if (courante && courante !== integration) {
+  if (courante && courante !== integration && !copie) {
     lignes.push(
       `**Branche \`${courante}\`, alors que l'intégration se fait sur \`${integration}\`** — le ` +
       `travail de ce workflow vit et se pousse sur \`${integration}\`, **session cloud comprise** ` +
       `(\`WORKFLOW.md\` §4b). Ne pas finir le plan ici sans l'avoir dit.`
     );
   }
+}
+
+// Dossier principal : les plans qui s'exécutent ailleurs (copies de plan) se disent ici, sinon on relance
+// un plan au mauvais endroit (P22). Une copie dont le plan porte `Clos :` sur `origin/main` n'attend plus
+// que son retrait. Silencieux dans une copie de plan et quand la racine est introuvable.
+if (!copie && !racineIntrouvable(cwd)) {
+  try {
+    const racine = racineArbre(cwd);
+    const vendore = racine && existsSync(join(racine, '.claude', 'workflow', 'manifest.json'));
+    const bin = vendore ? '.claude/workflow/bin' : 'plugin/bin';
+    for (const c of copiesDePlan(cwd)) {
+      if (racine && resolve(c.dossier) === resolve(racine)) continue;
+      lignes.push(
+        planClosSurIntegration(cwd, c.plan)
+          ? `**Copie de ${c.plan} à retirer** (\`${c.dossier}\`, plan clos sur \`origin/${brancheParDefaut(cwd)}\`) : ` +
+            `\`node ${bin}/prochaine-action.mjs --retirer-copies\``
+          : `${c.plan} s'exécute dans \`${c.dossier}\` (branche \`${c.branche}\`) — l'y reprendre, pas ici.`
+      );
+    }
+  } catch { /* liste des copies illisible : signalement désactivé, jamais bloquant */ }
 }
 
 // Modèle courant contre celui que le plan demande. La ligne « À régler AVANT de lancer » (§3) ne
