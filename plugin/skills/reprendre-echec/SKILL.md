@@ -176,8 +176,8 @@ plus qu'une enquête en lecture seule.
 
 ## Étape 5 — Clore l'échec
 
-1. **Committer la correction et la preuve N0** (staging explicite, repère `Plan: P<n>/S<k>/T<m>` ; sous
-   `.claude/wave.lock`, `EXECUTANT.md` « Fin de tâche »). **Mode orchestré : ne supprime pas
+1. **Committer la correction et la preuve N0** (staging explicite, repère `Plan: P<n>/S<k>/T<m>` ;
+   `EXECUTANT.md` « Fin de tâche »). **Mode orchestré : ne supprime pas
    `plans/P<n>/S<k>.echec.md`** — le rapport résolu devient faux, et c'est le moteur qui le retire
    (`prochaine-action.mjs --appliquer`, un commit) dès qu'un commit de tâche le suit : un agent
    d'arrière-plan n'a pas la permission `git rm` sous les autorisations d'un projet (mesure P20/S13). Hors orchestration, tu

@@ -62,10 +62,12 @@ section « 8b », avant de committer.
    propre ligne**, et elle seule. Coche `[x]`. **Sauf** si ton prompt dit que tu tournes dans une copie
    isolée (vague parallèle) : ne coche pas l'index, le moteur le fait à la collecte.
    Seul qui lit `Bloquant : n` (l'étape Relecture, point 13) pose `[x]!`.
-10. **Contexte** : `STATUS.md` à jour ; les autres fichiers **seulement si leur contenu change**. **Sauf**
-    en copie isolée (vague parallèle) : ni `STATUS.md` ni `TASKS.md`, ils se fusionneraient en conflit.
-11. **N2** : `VALIDATION.md`, uniquement le jugement humain encore EN ATTENTE — supprimer ce qui
-    est déjà tranché.
+10. **Contexte** : d'abord `node plugin/bin/prochaine-action.mjs --suivi-commun` (`.claude/workflow/bin/` si
+    vendoré) ; `ecrire` → `STATUS.md` à jour, les autres fichiers **seulement si leur contenu change** ;
+    `reporter` (copie de plan, ou une copie existe) → ne pas les écrire, le dire au bilan : la clôture le
+    fait. **Sauf** en copie isolée (vague parallèle) : ni `STATUS.md` ni `TASKS.md`, conflit à la fusion.
+11. **N2** : `VALIDATION.md` (même consigne `--suivi-commun`), uniquement le jugement humain encore EN
+    ATTENTE — supprimer ce qui est déjà tranché.
 12. **Plafonds** dépassés (hook) → `/purge-contexte` maintenant, pas plus tard.
 13. **Relecture** (chaînage manuel seulement — en mode orchestré, l'orchestrateur s'en charge, cf.
     « Mode orchestré » en tête de ce fichier) :

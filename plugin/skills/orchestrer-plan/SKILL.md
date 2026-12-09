@@ -36,8 +36,8 @@ mécaniques. Deux gestes à toi : **lancer** l'agent qu'il rend, **collecter** s
 
 | Action rendue | Geste |
 | --- | --- |
-| `lancer` | Relayer `texte`. Puis un agent par session de `sessions`, dans l'ordre, **un seul à la fois**, arrêt au premier `FAIL` : appel « Session » ci-dessous ; collecter. Si `parallele: true` : « Vague parallèle » ci-dessous. |
-| `ouvrir-copie` | Le plan s'exécute dans sa copie (dossier frère, branche `plan/P<n>`) : relayer `texte` tel quel, rendre la main — aucun agent lancé ici. |
+| `lancer` | Relayer `texte`. Puis un agent par session de `sessions`, dans l'ordre, **un seul à la fois (série)**, arrêt au premier `FAIL` : appel « Session » ci-dessous ; collecter. Si `parallele: true` : « Vague parallèle » ci-dessous. |
+| `ouvrir-copie` | Le plan s'exécute dans sa copie (dossier frère, branche `plan/P<n>`) : relayer `texte` tel quel (dossier et commande à ouvrir), puis **s'arrêter** — aucun agent lancé ici, la suite se joue dans l'autre conversation. |
 | `attendre` | Plan `Parallèle : oui`, vague en vol : relayer `texte`, ne relancer aucune session de `sessions` ; à la notification de chaque agent, rappeler `--appliquer --collecter S<k>` (quel que soit le verdict). |
 | `relire` | Un appel « Relecteur » par session de `sessions`, dans l'ordre rendu, chacun attendu (notification reçue) avant le suivant. |
 | `verifier-premisse` | Appel « Vérificateur », puis rappeler avec `--premisse <CONFIRMEE\|REFUTEE\|INDECIDABLE> "<preuve>"` : le moteur écrit la ligne `Premisse :`. `REFUTEE` : déposer aussi un incident (`WORKFLOW.md` §9b, nature `prémisse`). `INDECIDABLE · comportementale` : même appel, preuve commençant par « comportementale ». |
@@ -47,9 +47,9 @@ mécaniques. Deux gestes à toi : **lancer** l'agent qu'il rend, **collecter** s
 | `transmettre` | `SendMessage` à `agent`, `message` tel quel. Échec : écrire `Agent : introuvable` dans le `.question.md` rendu, le committer, rappeler (le moteur rend alors `reprendre` avec un `prompt` : lancer l'agent à froid avec ce prompt). |
 | `valider-n0` | Rendue seulement quand le moteur a lancé N0 et qu'il est rouge (résumé dans `texte`) : écrire `plans/P<n>/S<k>.echec.md` (`Nature : exécution`, `Tentatives : reprise=0 enquete=0`, `Blocage : N0 rouge — <résumé>`), le committer, rappeler. Jamais une preuve fabriquée. |
 | `validation-humaine` | Relayer `texte`, rendre la main. Au « oui » : `--appliquer --valider-vague <w>`, qui écrit `· validée` et committe. |
-| `question` | Relayer `texte` tel quel (options et recommandation comprises), rendre la main : **une seule question par arrêt**. Source `attente-reponse` : la réponse de l'utilisateur s'écrit dans la ligne `Réponse :` du `.question.md`, committer, rappeler (`transmettre`). |
-| `cloturer` | Points 4 et 6 de `fin-de-tache/references/fin-de-plan.md` (jugement : verser le backlog des revues dans `TASKS.md`, ranger le contexte), les committer, puis relancer la commande `rappel` de l'action. |
-| `fini` | Relayer `texte`, plus une ligne `subagent_tokens` par session et une par usage du canal court : le disque ne les porte pas. |
+| `question` | Relayer `texte` tel quel (options et recommandation comprises), rendre la main : **une seule question par arrêt**. Source `attente-reponse` : la réponse de l'utilisateur s'écrit dans la ligne `Réponse :` du `.question.md`, committer, rappeler (`transmettre`). Source `second-plan` : à sa réponse, rappeler avec `--appliquer --reponse-second-plan <copie\|ici>`. Sources `mauvaise-copie` (dossier d'un autre plan), `fusion-cloture` (conflit avec `main`), `n0-apres-fusion` (N0 rouge après fusion), `main-en-mouvement` (push de clôture refusé trois fois), `copies-restantes` (copie non retirée, `--retirer-copies`) : relayer, rendre la main ; l'humain résout, puis rappeler la même commande — jamais résolu ici. |
+| `cloturer` | Points 4 et 6 de `fin-de-tache/references/fin-de-plan.md` (jugement : verser le backlog des revues dans `TASKS.md`, ranger le contexte), les committer, puis relancer la commande `rappel` de l'action. Dans une copie de plan, le moteur fusionne `main`, rejoue N0 et pousse ; le suivi commun s'écrit là (`--suivi-commun`). |
+| `fini` | Relayer `texte`, plus une ligne `subagent_tokens` par session et une par usage du canal court : le disque ne les porte pas. Dans une copie : « ferme cette conversation » (le dossier principal retire la copie). |
 
 `pousser` n'est jamais rendue sous `--appliquer` : le moteur pousse, et abandonne lui-même un rebase en
 conflit avant de rendre `question`. Action inconnue : `question` à option unique (« mettre à jour le
@@ -71,7 +71,7 @@ Agent({
   model: <agent.model de la session>,
   effort: <agent.effort de la session>,
   prompt: "Lis ${CLAUDE_PLUGIN_ROOT}/EXECUTANT.md en entier avant ton premier geste : il porte les invariants de lancement.
-Ouvre plans/P<n>/S<k>.md et exécute-le. Reste dans l'arbre de travail courant : n'ouvre AUCUN worktree.
+Ouvre plans/P<n>/S<k>.md et exécute-le. Reste dans l'arbre de travail courant (série) : n'ouvre AUCUN worktree.
 Mode orchestré : `/fin-de-tache`, section Mode orchestré — ta dernière ligne est `VERDICT:`. Tu es
 orchestrée : si l'outil Agent n'est pas disponible dans ton bac à sable, saute la relecture de session
 (je la lance moi-même). Tout agent que tu lances part en arrière-plan et te notifie à sa fin : attends
@@ -119,18 +119,17 @@ prétendre avoir relu.
 
 ## Vague parallèle (`lancer` avec `parallele: true`, plan `Parallèle : oui`)
 
-L'interdit « jamais de worktree » ne vaut que pour `Parallèle : non` (`WORKFLOW.md` §5b). Un `lancer` qui
-rend `parallele: false` et un `motifSerie` est une vague repassée en série : relayer le motif, geste ordinaire.
+L'interdit « jamais de worktree » ne vaut que pour `Parallèle : non` (`WORKFLOW.md` §5b). `parallele: false` +
+`motifSerie` (dont « copie de plan ») : vague repassée en série, relayer le motif, geste ordinaire.
 
 - **Un seul message** porte tous les appels `Agent` de `sessions`, chacun avec `isolation: "worktree"` et
-  le `prompt` que le moteur rend pour elle, tel quel (pas le prompt de session ci-dessus).
-- **Après chaque lancement** : `--appliquer --lancee S<k> --agent <identifiant>` (inscrit la session ; sans
-  inscription, la collecte ne la retrouve pas).
-- **À chaque notification de fin**, quel que soit le verdict : `--appliquer --collecter S<k>` (le moteur
-  fusionne la copie dans `main`). Tant qu'une copie tourne, l'action rendue est `attendre`.
-- **Conflit de fusion** : le moteur rend une `question`, relayée telle quelle ; l'orchestrateur ne résout jamais.
-- **Coupure** (quota, watchdog) d'une session ou de toute la vague : `--appliquer --interruption S<k> --agent
-  <identifiant>` pour **chacune** des sessions coupées.
+  son `prompt` rendu par le moteur, tel quel.
+- **Après chaque lancement** : `--appliquer --lancee S<k> --agent <identifiant>` (sans inscription, la
+  collecte ne retrouve pas la session).
+- **À chaque notification de fin**, quel que soit le verdict : `--appliquer --collecter S<k>` (fusion de la
+  copie dans `main`). Tant qu'une copie tourne : `attendre`. Conflit : `question` relayée, jamais résolue ici.
+- **Coupure** (quota, watchdog) : `--appliquer --interruption S<k> --agent <identifiant>` pour **chacune**
+  des sessions coupées.
 
 ## Collecter un verdict
 

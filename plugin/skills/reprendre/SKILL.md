@@ -20,7 +20,9 @@ dont on ne garde que la conclusion (`WORKFLOW.md` §5). Ne jamais ouvrir le code
 ## Étape 1 — Lire, dans cet ordre, et pas plus
 
 1. **`STATUS.md`** — l'état de l'app tel qu'il était à la dernière écriture.
-2. **`plans/P<n>/index.md`** du plan courant, s'il y en a un — l'avancement. **Le statut d'une tâche
+2. **`plans/P<n>/index.md`** du plan courant, s'il y en a un — l'avancement (dans une copie de plan,
+   branche `plan/P<n>` : ce plan-là ; dans le dossier principal, les plans qui vivent en copie sont
+   à signaler avec le dossier où les ouvrir, `SessionStart` les nomme). **Le statut d'une tâche
    vit là et NULLE PART ailleurs** : ne pas aller le chercher dans les `S<k>.md` ni dans `TASKS.md`,
    ce qu'on y trouverait serait au mieux redondant, au pire faux.
 3. **`TASKS.md`** — ce qui reste hors plan.
@@ -63,12 +65,12 @@ a menti. On la **nomme**, on ne la répare pas en silence.
 
 Format imposé, une ligne par point, rien de plus :
 
-- **But** : l'« Objectif d'ensemble » du plan courant **cité**, pas reformulé. Une reprise qui
+- **But** : l'« Objectif d'ensemble » du plan courant (celui de la branche `plan/P<n>` dans une copie) **cité**, pas reformulé. Une reprise qui
   reformule le but le déplace ; c'est le premier endroit où un projet dérive sans que ça se voie.
 - **État** : où en est l'app (1-2 lignes, depuis `STATUS.md` corrigé par le résumé git), **avec sa
   preuve**. La preuve qu'une tâche est livrée est un commit portant `Plan: P<n>/S<k>/T<m>` — pas un
   statut coché, pas un N0 vert, pas une phrase de bilan.
-- **Plan courant** : `P<n>` — X/Y tâches faites, la prochaine session prête.
+- **Plan courant** : `P<n>` — X/Y tâches faites, la prochaine session prête ; plans en copie : `P<x>` → dossier.
 - **Écarts** : les incohérences de l'étape 3, une ligne chacune. Aucun écart → l'écrire.
 - **Bloqué** : séparer ce qui attend **une personne** (N2 en attente, arbitrage, accès) de ce qui
   est bloqué **techniquement** (échec non repris, dépendance cassée). Les deux ne se débloquent pas

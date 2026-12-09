@@ -228,7 +228,9 @@ premier `S<k>.md`, et le suivre champ par champ. Les règles qui décident de ce
 Le plan est écrit, rien n'est encore commité. Lancer d'abord
 `node ${CLAUDE_PLUGIN_ROOT}/bin/verifier-plan.mjs P<n>` (vendoré :
 `node .claude/workflow/bin/verifier-plan.mjs P<n>` ; `--extension` en mode extension). Corriger tout
-écart mécanique ou format non reconnu jusqu'à `RAS` ; le script ne juge pas le design. Puis lancer
+écart mécanique ou format non reconnu jusqu'à `RAS` ; le script ne juge pas le design. Sa sortie porte aussi la
+compatibilité avec les plans déjà ouverts (« parallélisable avec P<x> » ou les fichiers en commun) : la relayer à
+l'utilisateur en **une ligne** avant l'Étape 6 — un avertissement, pas un refus. Puis lancer
 `brief-a-jour.mjs` **au premier plan** (`node .claude/workflow/bin/brief-a-jour.mjs`, `plugin/bin/` dans
 ce dépôt source), puis l'agent **`verificateur-plan`**, **sa notification de fin attendue** avant de poursuivre,
 en lui donnant `P<n>`, en mode extension les sessions ajoutées, et la sortie du script :
@@ -254,4 +256,5 @@ extension, les seules tâches ajoutées). L'avancement se lit dans l'`index.md`.
 Staging explicite du dossier `plans/P<n>/` et de `TASKS.md`, un commit
 (`plan(P<n>): <objectif en une ligne>`), puis **`git push` sur `main`**, cloud compris (`WORKFLOW.md`
 §4b) : chaque session part d'une conversation neuve, souvent d'une autre machine — un `index.md` resté
-local n'y existe pas.
+local n'y existe pas. Le plan se rédige et se pousse **sur `main`, depuis le dossier principal**, jamais
+depuis une copie de plan (`plan/P<n>`) : c'est ce push qui réserve le numéro `P<n>`.

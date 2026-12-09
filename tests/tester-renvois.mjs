@@ -523,6 +523,41 @@ cas('assertion 9bis — Étape 0 de nouveau-plan : sync-workflow.mjs lancé dire
   return null;
 });
 
+// ── Assertion 10 — gestes et sources de la copie de plan : cités par les textes ET rendus par le moteur ──
+// P22/S7 : un texte qui cite `--suivi-commun` ou une source de question que le moteur ne connaît plus mène
+// l'orchestrateur à une commande refusée ; un geste du moteur que plus aucun texte ne cite n'est jamais lancé.
+const GESTES_COPIE = ['--suivi-commun', '--retirer-copies', '--reponse-second-plan'];
+const SOURCES_COPIE = ['second-plan', 'mauvaise-copie', 'fusion-cloture', 'n0-apres-fusion', 'copies-restantes', 'main-en-mouvement'];
+const textesPlugin = fichiersPlugin
+  .filter((f) => /\.md$/.test(f))
+  .map((f) => ({ f: join('plugin', f), texte: readFileSync(join(PLUGIN, f), 'utf8') }));
+
+cas(`assertion 10 — gestes (${GESTES_COPIE.length}) et sources (${SOURCES_COPIE.length}) de la copie de plan : cités par un texte et connus du moteur`, () => {
+  for (const g of GESTES_COPIE) {
+    if (!moteurTexte.includes(`'${g}'`)) return `geste \`${g}\` : absent du moteur (prochaine-action.mjs)`;
+    if (!textesPlugin.some((t) => t.texte.includes(g))) return `geste \`${g}\` : cité par aucun texte de plugin/**`;
+  }
+  for (const s of SOURCES_COPIE) {
+    if (!moteurTexte.includes(`source: '${s}'`)) return `source \`${s}\` : le moteur ne la rend plus`;
+    if (!orchestrerPlanTexte.includes(`\`${s}\``)) return `source \`${s}\` : orchestrer-plan/SKILL.md ne la cite pas`;
+  }
+  if (!orchestrerPlanTexte.includes('--reponse-second-plan')) return 'orchestrer-plan/SKILL.md ne cite pas `--reponse-second-plan`';
+  const exec = readFileSync(join(PLUGIN, 'EXECUTANT.md'), 'utf8');
+  if (!exec.includes('--suivi-commun')) return 'EXECUTANT.md ne cite pas `--suivi-commun`';
+  const fin = readFileSync(join(PLUGIN, 'skills', 'fin-de-tache', 'SKILL.md'), 'utf8');
+  if (!fin.includes('--suivi-commun')) return 'fin-de-tache/SKILL.md ne cite pas `--suivi-commun`';
+  return null;
+});
+
+// ── Assertion 11 — plus de `wave.lock` (verrou supprimé en 0.67.0) hors historique ────────────────
+cas(`assertion 11 — aucune mention de wave.lock sous plugin/** hors MIGRATION.md (${textesPlugin.length} texte(s) inspecté(s))`, () => {
+  for (const t of textesPlugin) {
+    if (t.f.endsWith('MIGRATION.md')) continue;
+    if (t.texte.includes('wave.lock')) return `${t.f} cite encore wave.lock`;
+  }
+  return null;
+});
+
 // ── Verdict ──────────────────────────────────────────────────────────────────────────────────
 if (echecs > 0) {
   console.log(`\n${echecs} cas en échec.`);

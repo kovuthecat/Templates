@@ -41,6 +41,20 @@ rapport de clôture, jamais le lire comme « rien à signaler ». **Aucun `[x]!`
 `STATUS.md` à jour ; points N2 des `S<k>.md` reversés dans `VALIDATION.md`, uniquement ce qui reste
 EN ATTENTE.
 
+## Plan exécuté dans une copie (`plan/P<n>`, dossier frère)
+
+Le moteur fait la mécanique (`--appliquer`, action `cloturer`) ; dans l'ordre, à la main si besoin :
+
+1. `git fetch`, puis fusionner `origin/main` dans `plan/P<n>` (`merge --no-ff`, jamais de rebase). Conflit →
+   `merge --abort`, question `fusion-cloture`, rien n'est résolu seul.
+2. N0 complet (sans `--session`) sur le résultat. Rouge → question `n0-apres-fusion`, rien vers `main`.
+3. Suivi commun, ici et seulement ici : points 4 et 6 ci-dessus (`TASKS.md`, `STATUS.md`, `VALIDATION.md`, brief ;
+   dépôt source : version et `CHANGELOG.md`, §8b), committés.
+4. `--cloture-faite` : `Clos :` puis double push, `plan/P<n>` **et** `main` (`push --atomic`) ; `main` a bougé →
+   fusion, N0 et push repris, puis question `main-en-mouvement`.
+5. Fermer cette conversation : la copie se retire depuis le dossier principal, au passage suivant du moteur
+   (`--retirer-copies`) ; `copies-restantes` tant qu'une copie de session traîne.
+
 ## 8b — Le workflow lui-même a changé (dépôt source uniquement, sous `plugin/`)
 
 Depuis n'importe quelle tâche, pas seulement en fin de plan : bumper `version` dans
