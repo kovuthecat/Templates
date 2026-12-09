@@ -5755,19 +5755,19 @@ cas('P22/T4 second plan : P1 commencé ici (registre, ou commits aux sessions no
   if (lecture.action?.options?.source !== 'second-plan' || !/^P1 \(commencé ici le \d{4}-\d{2}-\d{2}\) : un autre plan est commencé dans ce dossier, P2 n'y a jamais été lancé$/.test(lecture.action.motif)) return `lecture seule : même question attendue, reçu : ${lecture.sortie}`;
   if (lireRegistre(cwd).some((e) => e.plan === 'P2')) return 'une question ne commence pas le plan';
   // Commits de P1, sans registre : même question, motif « commits ».
-  const c = deuxPlans('workflow-p22s3-q-commits-');
+  const c = deuxPlans('workflow-p22s3-q-commits-', { origin: false });
   commitTacheP(c.cwd, 'P1', 'S1', 'T1', 'src/p1.mjs');
   const rc = paApp(c.cwd, 'P2');
   if (rc.action?.options?.source !== 'second-plan' || !rc.action.motif.startsWith('P1 (commits de tâche, sessions non cochées)')) return `question par les commits attendue : ${rc.sortie}`;
   // Témoins sans question : P1 clos (registre resté), P1 aux sessions toutes cochées (commits), P2 déjà commencé ici.
-  const clos = deuxPlans('workflow-p22s3-q-clos-', { transformerP1: (t) => t.replace('Preuve N0 : non requise', 'Preuve N0 : non requise\nClos : 2026-12-01') });
+  const clos = deuxPlans('workflow-p22s3-q-clos-', { origin: false, transformerP1: (t) => t.replace('Preuve N0 : non requise', 'Preuve N0 : non requise\nClos : 2026-12-01') });
   paApp(clos.cwd, 'P1');
   writeFileSync(join(clos.cwd, '.claude', 'plan-en-cours.json'), JSON.stringify([{ plan: 'P1', depuis: '2026-12-01' }]));
   if (paApp(clos.cwd, 'P2').action?.action !== 'lancer') return 'P1 clos : P2 se lance sans question';
-  const fini = deuxPlans('workflow-p22s3-q-fini-', { transformerP1: toutCoche });
+  const fini = deuxPlans('workflow-p22s3-q-fini-', { origin: false, transformerP1: toutCoche });
   commitTacheP(fini.cwd, 'P1', 'S1', 'T1', 'src/p1.mjs');
   if (paApp(fini.cwd, 'P2').action?.action !== 'lancer') return 'P1 aux sessions cochées (commits seuls) : pas de question';
-  const deja = deuxPlans('workflow-p22s3-q-deja-');
+  const deja = deuxPlans('workflow-p22s3-q-deja-', { origin: false });
   paApp(deja.cwd, 'P1');
   commitTacheP(deja.cwd, 'P2', 'S1', 'T1', 'src/p2a.mjs');
   if (pa(deja.cwd, 'P2').action?.options?.source === 'second-plan') return 'P2 déjà commencé ici (commit de tâche) : pas de question';
