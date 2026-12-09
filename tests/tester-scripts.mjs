@@ -5658,7 +5658,7 @@ cas('P22/T2 clôture : copie enregistrée d\'une session du plan non collectée 
 /** Dépôt du plan `moteur-deux-plans` (P1, P2 sous `plans/`), `main` poussée sur un dépôt nu (`origin`). Hors git
  * dans le principal : `.claude/settings.local.json`, `.env.local` (listé par `.claude/copie-plan.json`), `node_modules/`.
  * Rend `{ cwd, bare, copie }` — `copie` : le dossier frère attendu, inscrit au nettoyage. */
-function deuxPlans(prefixe, { gitfile = false, origin = true, transformerP1 = null } = {}) {
+function deuxPlans(prefixe, { gitfile = false, origin = true, transformerP1 = null, transformerP2 = null } = {}) {
   const cwd = dossierJetable(prefixe);
   if (gitfile) {
     execFileSync('git', ['init', '-q', '--separate-git-dir', dossierJetable(`${prefixe}gd-`), cwd], { stdio: 'pipe' });
@@ -5668,9 +5668,10 @@ function deuxPlans(prefixe, { gitfile = false, origin = true, transformerP1 = nu
     initDepot(cwd);
   }
   cpSync(join(FIXTURES, 'plans', 'moteur-deux-plans'), join(cwd, 'plans'), { recursive: true });
-  if (transformerP1) {
-    const chemin = join(cwd, 'plans', 'P1', 'index.md');
-    writeFileSync(chemin, transformerP1(readFileSync(chemin, 'utf8').replace(/\r\n/g, '\n')));
+  for (const [p, transformer] of [['P1', transformerP1], ['P2', transformerP2]]) {
+    if (!transformer) continue;
+    const chemin = join(cwd, 'plans', p, 'index.md');
+    writeFileSync(chemin, transformer(readFileSync(chemin, 'utf8').replace(/\r\n/g, '\n')));
   }
   mkdirSync(join(cwd, 'src'), { recursive: true });
   for (const f of ['p1', 'p2a', 'p2b']) writeFileSync(join(cwd, 'src', `${f}.mjs`), 'export const x = 1;\n');
@@ -6004,6 +6005,275 @@ cas('P22/T5 copie d\'un autre plan → question `mauvaise-copie` (lecture et --a
     if (v) return v;
   }
   if (lireRegistre(copie)?.some((e) => e.plan === 'P1')) return 'P1 jamais inscrit dans la copie de P2';
+  return null;
+});
+
+// ── P22/S5 : clôture d'un plan en copie (fusion de main, N0 sur le résultat, avance rapide de main), retrait ─────
+// Vrais worktrees et un dépôt nu : P1 dans le dossier principal, P2 dans la copie créée PAR LE MOTEUR, zones
+// disjointes. Anti-raccourcis : (a) P1 garde un commit de tâche ET sa preuve non poussés pendant la clôture de P2 —
+// le cas où un rebase périmerait la preuve ; (c) le N0 après fusion est rouge pour de vrai (chaque côté vert seul, la
+// fusion rouge) et ne se contourne pas au rappel ; (d) `main` bouge pendant le push même (crochet `pre-push`) ; T9 juge
+// le dossier, la branche locale ET la branche distante, pas seulement `git worktree list`.
+
+const enLow = (t) => t.replaceAll('| medium |', '| low |');
+
+/** `deuxPlans`, efforts `low` (pas de relecture), P1 en `Preuve N0 : requise` ; P1 lancé ici, P2 en copie. */
+function deuxPlansEnCopie(prefixe) {
+  const d = deuxPlans(prefixe, { transformerP1: (t) => enLow(t).replace('Preuve N0 : non requise', 'Preuve N0 : requise'), transformerP2: enLow });
+  paApp(d.cwd, 'P1');
+  paApp(d.cwd, 'P2', ['--reponse-second-plan', 'copie']);
+  return d;
+}
+
+/** Une session faite : son commit de tâche, puis N0 `--session` et sa preuve commitée. */
+function sessionFaite(cwd, p, id, t, fichier) {
+  commitTacheP(cwd, p, id, t, fichier);
+  const n0 = lancer(N0, ['--session', `${p}/${id}`], cwd);
+  if (n0.code !== 0) throw new Error(`N0 de ${p}/${id} rouge : ${n0.sortie}`);
+  git(cwd, 'add', '--', `plans/${p}/${id}.n0.json`);
+  git(cwd, 'commit', '-q', '-m', `test(${p}): preuve N0 de ${id}`);
+}
+
+/** Un commit poussé sur `main` depuis le dossier principal : `main` avance pendant que P2 vit dans sa copie. */
+function avancerMain(cwd, fichier, contenu, message) {
+  writeFileSync(join(cwd, fichier), contenu);
+  git(cwd, 'add', '--', fichier);
+  git(cwd, 'commit', '-q', '-m', message);
+  git(cwd, 'push', '-q', 'origin', 'main');
+}
+
+/** Un clone de `main` du dépôt nu (le HEAD d'un dépôt nu neuf ne désigne pas toujours `main`). */
+function cloneDeMain(bare, prefixe) {
+  const d = dossierJetable(prefixe);
+  execFileSync('git', ['clone', '-q', '-b', 'main', bare, d], { stdio: 'pipe' });
+  git(d, 'config', 'user.email', 'test@local');
+  git(d, 'config', 'user.name', 'Test');
+  return d;
+}
+
+const sansMergeHead = (cwd) => { try { gitSortie(cwd, 'rev-parse', '-q', '--verify', 'MERGE_HEAD'); return false; } catch { return true; } };
+const estAncetre = (cwd, a, b) => { try { git(cwd, 'merge-base', '--is-ancestor', a, b); return true; } catch { return false; } };
+const fusionsDuPlan = (cwd) => gitSortie(cwd, 'log', '--merges', '--format=%s', 'HEAD', '--not', 'origin/main').split('\n').filter(Boolean);
+
+/** Crochet `pre-push` (dossier Git commun) qui, aux `n` premiers pushs, fait avancer `main` sur le dépôt nu depuis un
+ * autre clone : le refus « main a bougé entre la fusion et le push », joué pour de vrai, pendant le push lui-même. */
+function mainBougeAuPush(cwd, bare, n) {
+  const autre = cloneDeMain(bare, 'workflow-p22s5-autre-');
+  const scripts = dossierJetable('workflow-p22s5-crochet-');
+  const compteur = join(scripts, 'compteur.txt');
+  writeFileSync(compteur, '0');
+  const script = join(scripts, 'bouger.mjs');
+  writeFileSync(script, [
+    "import { execFileSync } from 'node:child_process';",
+    "import { readFileSync, writeFileSync, appendFileSync } from 'node:fs';",
+    "const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('GIT_')));",
+    `const n = Number(readFileSync(${JSON.stringify(compteur)}, 'utf8'));`,
+    `if (n < ${n}) {`,
+    `  writeFileSync(${JSON.stringify(compteur)}, String(n + 1));`,
+    `  const g = (...a) => execFileSync('git', a, { cwd: ${JSON.stringify(autre)}, env, stdio: 'pipe' });`,
+    "  g('fetch', '-q', 'origin'); g('reset', '-q', '--hard', 'origin/main');",
+    `  appendFileSync(${JSON.stringify(join(autre, 'AUTRE.md'))}, 'main bouge ' + (n + 1) + '\\n');`,
+    "  g('add', '--', 'AUTRE.md'); g('commit', '-q', '-m', 'docs: main bouge pendant la clôture'); g('push', '-q', 'origin', 'HEAD:main');",
+    '}',
+  ].join('\n'));
+  const hooks = join(gitSortie(cwd, 'rev-parse', '--path-format=absolute', '--git-common-dir'), 'hooks');
+  mkdirSync(hooks, { recursive: true });
+  writeFileSync(join(hooks, 'pre-push'), `#!/bin/sh\nexec node "${script.replaceAll('\\', '/')}"\n`);
+  chmodSync(join(hooks, 'pre-push'), 0o755);
+  return { fois: () => Number(readFileSync(compteur, 'utf8')), retirer: () => rmSync(join(hooks, 'pre-push'), { force: true }) };
+}
+
+cas('P22/T8 (a) deux plans : P2 se clôt dans sa copie (main fusionnée, N0 sur le résultat, main avancée) pendant que P1 garde un commit de tâche et sa preuve non poussés ; P1 récupère la clôture par fusion, finit, se clôt — origin/main porte les deux plans clos et toutes les preuves valides, aucun N0 rejoué ; T9 : copie, branches et registre retirés', () => {
+  const { cwd, bare, copie } = deuxPlansEnCopie('workflow-p22s5-a-');
+  // P1 relancé pendant que la copie existe : son suivi commun est reporté — sa clôture le rappellera.
+  const l1 = paApp(cwd, 'P1');
+  if (l1.action?.action !== 'lancer' || l1.action.suiviCommun?.decision !== 'reporter') return `P1 : lancer à suivi reporté attendu : ${l1.sortie}`;
+  if (lireRegistre(cwd).find((e) => e.plan === 'P1')?.suiviReporte !== true) return `registre : P1 marqué suiviReporte attendu : ${JSON.stringify(lireRegistre(cwd))}`;
+  avancerMain(cwd, 'LISEZMOI.md', 'autre travail sur main\n', 'docs: autre travail sur main');
+  sessionFaite(copie, 'P2', 'S1', 'T1', 'src/p2a.mjs');
+  sessionFaite(copie, 'P2', 'S2', 'T2', 'src/p2b.mjs');
+  const mainAvant = teteDistante(bare, 'main');
+  const c1 = paApp(copie, 'P2');
+  if (c1.code !== 0 || c1.action?.action !== 'cloturer') return `cloturer attendu dans la copie : ${c1.sortie}`;
+  for (const m of [/^S1 cochée \[x\]/, /^S2 cochée \[x\]/, /^main fusionnée dans plan\/P2 \([0-9a-f]+, 1 commit\(s\) de origin\/main\)$/, /^N0 vert sur la fusion de main \([0-9a-f]{7}, 1 commande\(s\)\)$/]) {
+    if (!c1.appliques.some((l) => m.test(l))) return `journal sans ${m} : ${JSON.stringify(c1.appliques)}`;
+  }
+  if (gitSortie(copie, 'log', '--merges', '-1', '--format=%B') !== 'Fusion main dans plan/P2') return `message de fusion sans ligne Plan: attendu, reçu ${JSON.stringify(gitSortie(copie, 'log', '--merges', '-1', '--format=%B'))}`;
+  if (teteDistante(bare, 'main') !== mainAvant) return 'main ne bouge pas avant --cloture-faite';
+  if (teteDistante(bare, 'plan/P2') !== gitSortie(copie, 'rev-parse', 'HEAD')) return 'la branche du plan, fusion comprise, est poussée vers origin/plan/P2';
+  for (const m of [
+    "   - suivi commun : c'est ici, et ici seulement, qu'il s'écrit (copie de plan : `main` vient d'y être fusionnée, le push de la clôture l'avance) — `STATUS.md`, `VALIDATION.md`, cases du brief, lignes de `TASKS.md` du plan purgées ; dans le dépôt source, version et `CHANGELOG.md` si le plan publie",
+    'pousse le même commit vers `main` et vers plan/P2 (point 7) et rend le rapport final.',
+  ]) if (!c1.action.texte.includes(m)) return `texte de cloturer sans « ${m} » :\n${c1.action.texte}`;
+  // P1, dans le dossier principal : un commit de tâche et sa preuve, NON poussés.
+  sessionFaite(cwd, 'P1', 'S1', 'T1', 'src/p1.mjs');
+  if (verifierPreuve(cwd, 'P1/S1').ok !== true) return 'preuve de P1/S1 valide avant la clôture de P2';
+  // Le jugement de clôture de P2 — le suivi commun écrit dans la copie —, puis --cloture-faite.
+  writeFileSync(join(copie, 'STATUS.md'), '# STATUS\n- P2 clos\n');
+  git(copie, 'add', '--', 'STATUS.md');
+  git(copie, 'commit', '-q', '-m', 'docs(P2): suivi commun à la clôture');
+  const c2 = paApp(copie, 'P2', ['--cloture-faite']);
+  if (c2.action?.action !== 'fini') return `fini attendu : ${c2.sortie}`;
+  const teteP2 = gitSortie(copie, 'rev-parse', 'HEAD');
+  if (teteDistante(bare, 'main') !== teteP2 || teteDistante(bare, 'plan/P2') !== teteP2) return 'main et plan/P2 avancées au même commit, Clos compris';
+  if (!c2.appliques.some((l) => /^Clos : /.test(l)) || !c2.appliques.some((l) => l.startsWith('clôture poussée : plan/P2 vers main et vers plan/P2 ('))) return `journal : ${JSON.stringify(c2.appliques)}`;
+  if (!c2.action.texte.includes('   Copie de plan : P2 est fusionné dans `main` — ferme cette conversation.')) return `fini sans la consigne de la copie :\n${c2.action.texte}`;
+  const encore = paApp(copie, 'P2');
+  if (encore.action?.action !== 'fini' || encore.appliques.length > 0) return `plan clos et poussé : fini sans geste attendu : ${encore.sortie}`;
+  // P1 récupère la clôture de P2 — par fusion, jamais par rebase —, se coche, pousse : aucun N0 rejoué.
+  const p1 = paApp(cwd, 'P1');
+  if (p1.action?.action !== 'cloturer') return `cloturer de P1 attendu : ${p1.sortie}`;
+  if (!p1.appliques.includes('poussé (pull --no-rebase, push)')) return `récupération par fusion attendue : ${JSON.stringify(p1.appliques)}`;
+  if (p1.appliques.some((l) => /^N0 de S1 vert/.test(l))) return `aucun N0 rejoué (la preuve de P1/S1 tient à la fusion) : ${JSON.stringify(p1.appliques)}`;
+  if (verifierPreuve(cwd, 'P1/S1').ok !== true) return `preuve de P1/S1 périmée après la récupération : ${JSON.stringify(verifierPreuve(cwd, 'P1/S1'))}`;
+  if (!p1.action.texte.includes("   - suivi commun : c'est ici, et ici seulement, qu'il s'écrit (reporté pendant le plan, une copie de plan existait)")) return `rappel du suivi commun attendu :\n${p1.action.texte}`;
+  // T9 : la copie de P2 est retirée depuis le dossier principal, au prélude du premier appel qui suit sa clôture.
+  for (const m of [/^balayage : P2 : copie .*-P2 retirée$/, /^balayage : P2 : branche plan\/P2 supprimée$/, /^balayage : P2 : branche distante origin\/plan\/P2 supprimée$/, /^balayage : P2 : entrée retirée de \.claude\/plan-en-cours\.json$/]) {
+    if (!p1.appliques.some((l) => m.test(l))) return `retrait sans ${m} : ${JSON.stringify(p1.appliques)}`;
+  }
+  const p1f = paApp(cwd, 'P1', ['--cloture-faite']);
+  if (p1f.action?.action !== 'fini') return `fini de P1 attendu : ${p1f.sortie}`;
+  if (existsSync(copie)) return 'dossier frère de la copie retiré attendu';
+  if (gitSortie(cwd, 'branch', '--list', 'plan/*') !== '') return `aucune branche plan/* locale : ${gitSortie(cwd, 'branch', '--list', 'plan/*')}`;
+  if (gitSortie(cwd, 'ls-remote', '--heads', 'origin', 'plan/*') !== '') return 'aucune branche plan/* sur origin';
+  if (gitSortie(cwd, 'worktree', 'list', '--porcelain').includes('plan/P2')) return 'copie désenregistrée attendue';
+  if ((lireRegistre(cwd) ?? []).some((e) => e.plan === 'P2')) return `registre sans P2 attendu : ${JSON.stringify(lireRegistre(cwd))}`;
+  // Un clone frais de origin/main : les deux plans clos, toutes les preuves valides, le travail des deux côtés.
+  const frais = cloneDeMain(bare, 'workflow-p22s5-a-frais-');
+  for (const p of ['P1', 'P2']) if (!/^Clos : /m.test(readFileSync(join(frais, 'plans', p, 'index.md'), 'utf8'))) return `Clos de ${p} attendu sur origin/main`;
+  for (const s of ['P1/S1', 'P2/S1', 'P2/S2']) {
+    const v = verifierPreuve(frais, s);
+    if (v.ok !== true) return `preuve ${s} invalide sur origin/main : ${JSON.stringify(v)}`;
+  }
+  for (const f of ['STATUS.md', 'LISEZMOI.md']) if (!existsSync(join(frais, f))) return `${f} attendu sur origin/main`;
+  return null;
+});
+
+cas('P22/T8 (b) conflit à la fusion de main dans la copie → `merge --abort`, question `fusion-cloture` (fichiers nommés, deux options) ; copie intacte, origin/main inchangée', () => {
+  const { cwd, bare, copie } = deuxPlansEnCopie('workflow-p22s5-b-');
+  avancerMain(cwd, 'src/p2a.mjs', 'export const x = 1;\n// changé sur main\n', 'fix: src/p2a.mjs changé sur main');
+  sessionFaite(copie, 'P2', 'S1', 'T1', 'src/p2a.mjs');
+  sessionFaite(copie, 'P2', 'S2', 'T2', 'src/p2b.mjs');
+  const mainAvant = teteDistante(bare, 'main');
+  const r = paApp(copie, 'P2');
+  const v = verifierQuestion(r, {
+    source: 'fusion-cloture', entete: 'P2',
+    question: '`main` ne se fusionne pas dans plan/P2 sans conflit (src/p2a.mjs) : que fait-on ?',
+    options: [
+      `1. Résoudre à la main dans cette copie : \`git merge --no-ff -m "Fusion main dans plan/P2" origin/main\` (jamais de ligne \`Plan: P2/S<k>/\` dans ce message), régler les conflits, committer, puis relancer \`node ${SCRIPT_PA} P2 --appliquer\` — N0 est rejoué sur le résultat — débloque la clôture`,
+      "2. Abandonner la clôture pour l'instant : rien n'est poussé vers `main`, la copie et la branche plan/P2 restent telles quelles — P2 attend",
+    ],
+    reste: 'rien',
+  });
+  if (v) return v;
+  if (!sansMergeHead(copie) || !depotPropre(copie)) return `fusion abandonnée, copie propre attendue : ${gitSortie(copie, 'status', '--porcelain')}`;
+  if (fusionsDuPlan(copie).length > 0) return `aucune fusion dans la branche du plan : ${fusionsDuPlan(copie)}`;
+  if (!readFileSync(join(copie, 'src', 'p2a.mjs'), 'utf8').includes('// P2/S1/T1') || readFileSync(join(copie, 'src', 'p2a.mjs'), 'utf8').includes('changé sur main')) return 'le travail de la copie est intact, sans rien de main';
+  if (teteDistante(bare, 'main') !== mainAvant) return 'origin/main inchangée attendue';
+  if (/^Clos\s*:/m.test(readFileSync(join(copie, 'plans', 'P2', 'index.md'), 'utf8'))) return 'aucun Clos';
+  return null;
+});
+
+cas('P22/T8 (c) N0 rouge sur la fusion (chaque côté vert seul) → question `n0-apres-fusion` (commandes rouges), rien vers main ; au rappel et à --cloture-faite N0 est rejoué, jamais supposé vert ; corrigé → la clôture reprend', () => {
+  const { cwd, bare, copie } = deuxPlansEnCopie('workflow-p22s5-c-');
+  avancerMain(cwd, 'ok.mjs', "import { readFileSync } from 'node:fs';\nprocess.exit(readFileSync('src/p2a.mjs', 'utf8').includes('P2/S1/T1') ? 1 : 0);\n", 'test: ok.mjs refuse le travail de P2/S1');
+  if (lancer(N0, [], cwd).code !== 0) return 'main seule : N0 vert attendu';
+  sessionFaite(copie, 'P2', 'S1', 'T1', 'src/p2a.mjs'); // N0 de la copie seule : vert (sessionFaite lève sinon)
+  sessionFaite(copie, 'P2', 'S2', 'T2', 'src/p2b.mjs');
+  const mainAvant = teteDistante(bare, 'main');
+  const options = [
+    `1. Corriger dans cette copie (commit sur plan/P2), puis relancer \`node ${SCRIPT_PA} P2 --appliquer\` — N0 est rejoué sur le résultat — débloque la clôture`,
+    "2. Abandonner la clôture pour l'instant : rien n'est poussé vers `main`, la copie et la branche plan/P2 restent telles quelles — P2 attend",
+  ];
+  const r = paApp(copie, 'P2');
+  const v = verifierQuestion(r, {
+    source: 'n0-apres-fusion', entete: 'P2',
+    question: 'Le contrôle N0 est rouge sur la fusion de `main` dans plan/P2 (ok) : que fait-on ?',
+    options, reste: 'rien', contient: ['N0 rouge (code 1)'],
+  });
+  if (v) return v;
+  if (!r.appliques.some((l) => /^main fusionnée dans plan\/P2/.test(l))) return `la fusion a eu lieu : ${JSON.stringify(r.appliques)}`;
+  if (teteDistante(bare, 'main') !== mainAvant) return 'rien vers main';
+  for (const extra of [[], ['--cloture-faite']]) {
+    const encore = paApp(copie, 'P2', extra);
+    if (encore.action?.options?.source !== 'n0-apres-fusion') return `${extra.join(' ') || 'rappel'} : même question attendue (N0 rejoué) : ${encore.sortie}`;
+  }
+  if (teteDistante(bare, 'main') !== mainAvant || /^Clos\s*:/m.test(readFileSync(join(copie, 'plans', 'P2', 'index.md'), 'utf8'))) return 'ni Clos ni main avancée tant que N0 est rouge';
+  writeFileSync(join(copie, 'ok.mjs'), 'process.exit(0);\n');
+  git(copie, 'add', '--', 'ok.mjs');
+  git(copie, 'commit', '-q', '-m', 'fix: ok.mjs accepte le travail des deux plans');
+  const repris = paApp(copie, 'P2');
+  if (repris.action?.action !== 'cloturer' || !repris.appliques.some((l) => /^N0 vert sur la fusion de main/.test(l))) return `clôture reprise, N0 vert attendu : ${repris.sortie}`;
+  return null;
+});
+
+cas('P22/T8 (d) main avancée entre la fusion et le push de la clôture → refusé, fusion et N0 repris, main et plan/P2 au même commit ; toujours en mouvement → `main-en-mouvement` après trois reprises (Clos gardé, lecture : `cloturer` à finir), le rappel finit la clôture', () => {
+  const a = deuxPlansEnCopie('workflow-p22s5-d-');
+  avancerMain(a.cwd, 'LISEZMOI.md', 'main avance\n', 'docs: main avance');
+  sessionFaite(a.copie, 'P2', 'S1', 'T1', 'src/p2a.mjs');
+  sessionFaite(a.copie, 'P2', 'S2', 'T2', 'src/p2b.mjs');
+  if (paApp(a.copie, 'P2').action?.action !== 'cloturer') return 'cloturer attendu (première fusion)';
+  const crochet = mainBougeAuPush(a.cwd, a.bare, 1);
+  const f = paApp(a.copie, 'P2', ['--cloture-faite']);
+  crochet.retirer();
+  if (f.action?.action !== 'fini') return `fini attendu après une reprise : ${f.sortie}`;
+  if (crochet.fois() !== 1) return `main devait bouger une fois pendant le push, ${crochet.fois()} fois`;
+  const i = f.appliques.indexOf('push de la clôture refusé : main a avancé entre-temps — fusion reprise (1/3)');
+  if (i < 0 || !f.appliques.slice(i).some((l) => /^main fusionnée dans plan\/P2/.test(l)) || !f.appliques.slice(i).some((l) => /^N0 vert sur la fusion de main/.test(l))) return `refus, refusion et N0 attendus dans l'ordre : ${JSON.stringify(f.appliques)}`;
+  const tete = gitSortie(a.copie, 'rev-parse', 'HEAD');
+  if (teteDistante(a.bare, 'main') !== tete || teteDistante(a.bare, 'plan/P2') !== tete) return 'main et plan/P2 au même commit attendues';
+  if (gitSortie(a.copie, 'log', '--merges', '--format=%s').split('\n').filter((s) => s === 'Fusion main dans plan/P2').length !== 2) return 'deux fusions de main dans la branche du plan attendues';
+  try { gitSortie(a.copie, 'cat-file', '-e', 'HEAD:AUTRE.md'); } catch { return 'le commit de main arrivé pendant le push est dans la clôture'; }
+  // Toujours en mouvement : trois reprises, puis la question ; `Clos :` reste posé dans la copie.
+  const b = deuxPlansEnCopie('workflow-p22s5-d2-');
+  sessionFaite(b.copie, 'P2', 'S1', 'T1', 'src/p2a.mjs');
+  sessionFaite(b.copie, 'P2', 'S2', 'T2', 'src/p2b.mjs');
+  if (paApp(b.copie, 'P2').action?.action !== 'cloturer') return 'cloturer attendu';
+  const toujours = mainBougeAuPush(b.cwd, b.bare, 99);
+  const q = paApp(b.copie, 'P2', ['--cloture-faite']);
+  const v = verifierQuestion(q, {
+    source: 'main-en-mouvement', entete: 'P2',
+    question: '`main` a avancé avant chacun des 4 pushs de la clôture de P2 : que fait-on ?',
+    options: [`1. Relancer \`node ${SCRIPT_PA} P2 --appliquer\` une fois \`main\` calme : la fusion de \`main\`, N0 et le push vers \`main\` sont repris (\`Clos :\` est déjà posé dans la copie) — débloque la clôture`],
+    reste: 'rien',
+  });
+  if (v) { toujours.retirer(); return v; }
+  if (toujours.fois() !== 4 || q.appliques.filter((l) => l.startsWith('push de la clôture refusé')).length !== 3) { toujours.retirer(); return `quatre pushs et trois reprises attendus : ${toujours.fois()} · ${JSON.stringify(q.appliques)}`; }
+  toujours.retirer();
+  if (!/^Clos\s*:/m.test(readFileSync(join(b.copie, 'plans', 'P2', 'index.md'), 'utf8'))) return 'Clos gardé dans la copie';
+  if (estAncetre(b.copie, 'HEAD', `refs/remotes/origin/main`)) return 'main ne contient pas la copie';
+  const lecture = pa(b.copie, 'P2');
+  if (lecture.action?.action !== 'cloturer' || lecture.action.avancerMain !== true || !lecture.action.texte.includes('P2 est clos dans sa copie, mais `main` ne contient pas encore la branche plan/P2')) return `lecture : cloturer à finir attendu : ${lecture.sortie}`;
+  const fin = paApp(b.copie, 'P2');
+  if (fin.action?.action !== 'fini') return `rappel : fini attendu : ${fin.sortie}`;
+  const teteB = gitSortie(b.copie, 'rev-parse', 'HEAD');
+  if (teteDistante(b.bare, 'main') !== teteB || teteDistante(b.bare, 'plan/P2') !== teteB) return 'au rappel, main et plan/P2 au même commit';
+  return null;
+});
+
+cas('P22/T8 dossier principal : commits entrants porteurs d\'une fusion (clôture d\'une copie) en conflit avec un commit local → `merge --abort`, question `fusion-entrante`, rien poussé, preuve locale intacte', () => {
+  const { cwd, bare } = deuxPlans('workflow-p22s5-entrante-', { transformerP1: (t) => enLow(t).replace('Preuve N0 : non requise', 'Preuve N0 : requise') });
+  paApp(cwd, 'P1');
+  const autre = cloneDeMain(bare, 'workflow-p22s5-entrante-autre-');
+  git(autre, 'checkout', '-q', '-b', 'plan/P7');
+  appendFileSync(join(autre, 'src', 'p1.mjs'), '// changé par la clôture de P7\n');
+  git(autre, 'commit', '-q', '-am', 'feat: P7');
+  git(autre, 'checkout', '-q', 'main');
+  git(autre, 'merge', '-q', '--no-ff', '-m', 'Fusion main dans plan/P7', 'plan/P7');
+  git(autre, 'push', '-q', 'origin', 'main');
+  sessionFaite(cwd, 'P1', 'S1', 'T1', 'src/p1.mjs');
+  const r = paApp(cwd, 'P1');
+  const v = verifierQuestion(r, {
+    source: 'fusion-entrante', entete: 'P1',
+    question: "Les commits du dépôt distant (dont une fusion, clôture d'une copie de plan) ne se fusionnent pas avec les tiens sans conflit (src/p1.mjs) : que fait-on ?",
+    options: ['1. Fusionner à la main (`git pull --no-rebase`, régler les conflits, committer — jamais de rebase : il périmerait les preuves N0 non poussées), puis relancer — débloque le plan'],
+    reste: 'rien',
+  });
+  if (v) return v;
+  if (!sansMergeHead(cwd) || !depotPropre(cwd) || !sansRebase(cwd)) return `fusion abandonnée, arbre propre attendu : ${gitSortie(cwd, 'status', '--porcelain')}`;
+  if (gitSortie(cwd, 'log', '-1', '--format=%s') !== 'plan(P1): S1 faite') return `aucune fusion locale restée : ${gitSortie(cwd, 'log', '-1', '--format=%s')}`;
+  if (teteDistante(bare, 'main') !== gitSortie(autre, 'rev-parse', 'HEAD')) return 'rien poussé';
+  if (verifierPreuve(cwd, 'P1/S1').ok !== true) return 'preuve locale intacte';
   return null;
 });
 

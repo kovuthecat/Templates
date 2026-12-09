@@ -23,6 +23,7 @@
 //        sans copie et fusionnées (`git branch -d`, jamais `-D`) — liste ce qui est retiré et ce qui reste,
 //        n'écrit aucun commit ; sortie 0 si aucun dossier ne reste, 1 sinon. Ne touche jamais une copie
 //        enregistrée qui n'est pas celle d'une session déjà fusionnée (une session en vol y travaille).
+//        Depuis le dossier principal, retire aussi les copies des plans clos sur `origin/main` (P22/S5/T9, ci-dessous).
 //        Le même balayage tourne à chaque `--collecter`, à l'action `cloturer` et à `--cloture-faite` ; tant
 //        qu'un dossier reste, `--cloture-faite` rend la question `copies-restantes` au lieu de `fini`.
 //   node plugin/bin/prochaine-action.mjs --suivi-commun [--json] → geste autonome, lecture seule (P22/S3/T5) :
@@ -45,6 +46,23 @@
 //     `.git` du dossier principal en fichier (ou dépôt source sans `settings.local.json`) : seule l'option `ici` ;
 //   - dans la copie : le plan se déroule comme dans le dossier principal, poussé vers `origin/plan/P<n>` (jamais vers
 //     `main` avant la clôture) ; vagues `Parallèle : oui` en série (motif « copie de plan »), sans `--lancee`.
+//   - clôture dans la copie (P22/S5/T8), à chaque passage de l'action `cloturer` sous `--appliquer` : `git fetch`, puis
+//     `merge --no-ff origin/main` dans `plan/P<n>` si elle n'y est pas (message `Fusion main dans plan/P<n>`, sans ligne
+//     `Plan: P<n>/S<k>/` : les preuves N0 des sessions restent valides, sonde P22/S2 M4) — conflit → `merge --abort`,
+//     question `fusion-cloture` ; N0 complet (sans `--session`) sur le résultat dès qu'une fusion n'est pas couverte par
+//     un N0 vert (marque dans le dossier Git de la copie) — rouge → question `n0-apres-fusion`, rien vers `main`. Le
+//     suivi commun s'écrit là, et là seulement (texte de `cloturer`). `--cloture-faite` pose `Clos :` puis pousse le
+//     même commit vers `main` et `plan/P<n>` (`push --atomic`) ; refusé parce que `main` a bougé → fusion, N0 et push
+//     repris, trois fois au plus, puis question `main-en-mouvement`. `fini` dit de fermer la conversation : la copie
+//     est retirée depuis le dossier principal ;
+//   - retrait (P22/S5/T9), depuis le dossier principal SEULEMENT (une copie ne se retire pas depuis elle-même, M7b) :
+//     au prélude de tout appel `--appliquer`, à chaque balayage et par `--retirer-copies`, après `git fetch --prune` —
+//     plan clos sur `origin/main` et branche contenue dans `origin/main` → copie retirée (même règle de sûreté que les
+//     copies de session), branche locale et distante supprimées, entrée retirée du registre. Plan non clos : jamais
+//     touché. Hors ligne : rien n'est retiré, une ligne le dit ;
+//   - dossier principal : des commits entrants qui portent une fusion (clôture d'une copie) se récupèrent par
+//     `pull --no-rebase` — un rebase périmerait les preuves N0 locales non poussées (sonde M5) ; conflit →
+//     `merge --abort`, question `fusion-entrante`.
 //
 // LECTURE SEULE (sauf `--appliquer`). L'état se dérive de deux sources, et d'elles seules :
 //   - l'ARBRE DE TRAVAIL (commité ou non — le code lit le disque, pour de bonnes raisons : rapport
@@ -243,6 +261,13 @@ function planDeLaBranche(b) { return /^plan\/(P\d+)$/.exec(b ?? '')?.[1] ?? null
 function brancheCourante() { return git('symbolic-ref', '--quiet', '--short', 'HEAD'); }
 function refExiste(ref) { return git('rev-parse', '--verify', '--quiet', ref) !== null; }
 function distantOrigin() { return git('remote', 'get-url', 'origin') !== null; }
+/** `a` est-il contenu dans `b` (ancêtre ou égal) ? `false` si l'un des deux manque. */
+function estContenu(a, b) { return gitBrut('merge-base', '--is-ancestor', a, b) !== null; }
+// La branche d'intégration telle que le distant la porte (P22/S5) : c'est elle, après `fetch`, qui juge qu'une copie
+// de plan est fusionnée — jamais le `main` local, qui peut ne pas avoir récupéré la clôture.
+const REF_MAIN_DISTANTE = 'refs/remotes/origin/main';
+/** Le dossier courant est-il la copie de CE plan (branche `plan/P<n>`) ? */
+const estCopieDuPlan = () => planDeLaBranche(brancheCourante()) === plan;
 /** Le `.git` de `dossier` est-il un dossier ? Un fichier : copie liée (worktree) ou dossier Git déplacé. */
 function estDossierGit(dossier) {
   try { return lstatSync(join(dossier, '.git')).isDirectory(); } catch { return false; }
@@ -1147,7 +1172,9 @@ function prochaineAction(sortie) {
 
   // Un plan clos est fini, sessions non cochées comprises : une session abandonnée, ou une preuve
   // dont les statuts vivent sur sa branche jetable, ne se relance pas (clôtures du 2026-10-08).
-  if (sortie.clos) return { action: 'fini' };
+  // Copie de plan (P22/S5/T8) : clos, mais `main` ne contient pas encore la branche (push de clôture refusé ou
+  // interrompu) — la clôture n'est pas finie tant que `main` n'a pas avancé.
+  if (sortie.clos) return sortie.copieDePlan && !sortie.copieDePlan.mainContient ? { action: 'cloturer', avancerMain: true } : { action: 'fini' };
 
   const vagues = [...sortie.vagues].sort((a, b) => a.numero - b.numero);
 
@@ -1613,7 +1640,7 @@ const ARBRE_SALE_ZONE = [
 
 /** Sources dont la question vise le plan entier, pas une session : rien ne reste lançable sans
  * décider, et l'en-tête de la question ne porte pas de `S<k>`. */
-const SOURCES_PLAN = ['rebase', 'autostash', 'racine-introuvable', 'historique-partiel', 'session-hors-vague', 'boucle-appliquer', 'ecriture-echec', 'copies-restantes', 'second-plan', 'mauvaise-copie'];
+const SOURCES_PLAN = ['rebase', 'autostash', 'racine-introuvable', 'historique-partiel', 'session-hors-vague', 'boucle-appliquer', 'ecriture-echec', 'copies-restantes', 'second-plan', 'mauvaise-copie', 'fusion-cloture', 'n0-apres-fusion', 'main-en-mouvement', 'fusion-entrante'];
 
 /** `{ question, options, graines, rapport }` pour une `question` du moteur, ou `null` si la source est
  * inconnue (l'appelant rend alors l'option unique « mettre à jour le workflow »). `options` : listes
@@ -1665,6 +1692,50 @@ function definirQuestion(action, sortie) {
         options: [
           `Dans une copie : \`node ${cheminScript()} ${plan} --appliquer --reponse-second-plan copie\` — le moteur crée ${o.dossier} (branche plan/${plan}, poussée) et te dit d'y ouvrir la conversation ; ${autres} continue ici sans voir les fichiers de ${plan} — débloque ${plan}`,
           ici,
+        ],
+        graines: [],
+      };
+    }
+    case 'fusion-cloture': {
+      // P22/S5/T8 : jamais résolu par le moteur ni par l'orchestrateur — la copie et sa branche restent intactes.
+      const fichiers = (o.fichiers ?? []).length > 0 ? ` (${o.fichiers.join(', ')})` : '';
+      return {
+        question: `\`main\` ne se fusionne pas dans ${o.branche} sans conflit${fichiers} : que fait-on ?`,
+        options: [
+          `Résoudre à la main dans cette copie : \`git merge --no-ff -m "Fusion main dans ${o.branche}" origin/main\` (jamais de ligne \`Plan: ${plan}/S<k>/\` dans ce message), régler les conflits, committer, puis relancer \`node ${cheminScript()} ${plan} --appliquer\` — N0 est rejoué sur le résultat — débloque la clôture`,
+          `Abandonner la clôture pour l'instant : rien n'est poussé vers \`main\`, la copie et la branche ${o.branche} restent telles quelles — ${plan} attend`,
+        ],
+        graines: [],
+      };
+    }
+    case 'n0-apres-fusion':
+      // P22/S5/T8 : le N0 du résultat de la fusion, pas une preuve de session — rouge, `main` n'avance pas.
+      return {
+        question: `Le contrôle N0 est rouge sur la fusion de \`main\` dans ${o.branche} (${(o.commandes ?? []).join(', ') || 'commandes non nommées'}) : que fait-on ?`,
+        contexte: o.resume ? [o.resume] : [],
+        options: [
+          `Corriger dans cette copie (commit sur ${o.branche}), puis relancer \`node ${cheminScript()} ${plan} --appliquer\` — N0 est rejoué sur le résultat — débloque la clôture`,
+          `Abandonner la clôture pour l'instant : rien n'est poussé vers \`main\`, la copie et la branche ${o.branche} restent telles quelles — ${plan} attend`,
+        ],
+        graines: [],
+      };
+    case 'main-en-mouvement':
+      // P22/S5/T8 : `main` a avancé entre la fusion et chaque push de la clôture.
+      return {
+        question: `\`main\` a avancé avant chacun des ${o.tentatives} pushs de la clôture de ${plan} : que fait-on ?`,
+        contexte: o.detail ? [`dernier refus : ${o.detail}`] : [],
+        options: [
+          `Relancer \`node ${cheminScript()} ${plan} --appliquer\` une fois \`main\` calme : la fusion de \`main\`, N0 et le push vers \`main\` sont repris (\`Clos :\` est déjà posé dans la copie) — débloque la clôture`,
+        ],
+        graines: [],
+      };
+    case 'fusion-entrante': {
+      // P22/S5/T8 : dossier principal, commits entrants porteurs d'une fusion — jamais un rebase (sonde M5).
+      const fichiers = (o.fichiers ?? []).length > 0 ? ` (${o.fichiers.join(', ')})` : '';
+      return {
+        question: `Les commits du dépôt distant (dont une fusion, clôture d'une copie de plan) ne se fusionnent pas avec les tiens sans conflit${fichiers} : que fait-on ?`,
+        options: [
+          'Fusionner à la main (`git pull --no-rebase`, régler les conflits, committer — jamais de rebase : il périmerait les preuves N0 non poussées), puis relancer — débloque le plan',
         ],
         graines: [],
       };
@@ -2044,6 +2115,10 @@ function texteFini(action, sortie) {
   if (n1.length > 0) for (const l of n1) out.push(`   ${l}`);
   else out.push('   N1 : rien à faire');
   out.push('   Tokens : à compléter par l\'orchestrateur (une ligne `subagent_tokens` par session — absents du disque).');
+  // Copie de plan (P22/S5/T8) : fusionnée dans `main` — elle se retire depuis le dossier principal (sonde M7b).
+  if (sortie.copieDePlan) {
+    out.push(`   Copie de plan : ${sortie.plan} est fusionné dans \`main\` — ferme cette conversation. La copie \`${sortie.copieDePlan.dossier}\` et la branche ${sortie.copieDePlan.branche} (locale et distante) sont retirées au prochain passage du moteur dans le dossier principal (\`node ${cheminScript()} --retirer-copies\`, ou tout appel \`--appliquer\`).`);
+  }
   return out.join('\n');
 }
 
@@ -2119,6 +2194,11 @@ function texteSimple(action, sortie) {
       l.push('   Des commits locaux ne sont pas poussés : `git pull --rebase`, puis `git push`.');
       break;
     case 'cloturer':
+      if (action.avancerMain) {
+        // P22/S5/T8 : `Clos :` posé dans la copie, `main` pas encore avancée (push refusé ou interrompu).
+        l.push(`   ${nomPlan} est clos dans sa copie, mais \`main\` ne contient pas encore la branche ${brancheDuPlan(nomPlan)} : \`node ${cheminScript()} ${nomPlan} --appliquer\` reprend la fusion de \`main\`, le N0 sur le résultat et le push vers \`main\`.`);
+        break;
+      }
       l.push('   Toutes les sessions sont faites : dérouler la clôture du plan (`fin-de-tache/references/fin-de-plan.md`).');
       if (action.reste) {
         const r = action.reste;
@@ -2130,7 +2210,15 @@ function texteSimple(action, sortie) {
         if (r.sales.length > 0) l.push(`   - fichiers encore non commités (à rattacher à leur session, jamais balayés dans un commit fourre-tout) : ${r.sales.join(', ')}`);
         if (r.enVol?.length > 0) l.push(`   - vague parallèle non collectée : ${r.enVol.join(', ')} encore inscrite(s) dans ${FICHIER_VAGUE_REL} — la clôture est refusée tant qu'il en reste : collecter chacune (\`node ${cheminScript()} ${nomPlan} --appliquer --collecter S<k>\`)`);
         if (r.copies?.length > 0) l.push(`   - copies à retirer : ${r.copies.map((c) => `${c.chemin} (${c.motif})`).join(', ')} — la clôture est refusée tant qu'il en reste : \`node ${cheminScript()} --retirer-copies\``);
-        l.push(`   Puis rappeler :\`${action.rappel}\` — le moteur pose \`Clos : <date>\` (point 5), pousse (point 7) et rend le rapport final.`);
+        // P22/S5/T8 : le suivi commun, reporté tant qu'une copie de plan existe, s'écrit à la clôture — et seulement là.
+        if (action.suiviCommunMaintenant) {
+          l.push(`   - suivi commun : c'est ici, et ici seulement, qu'il s'écrit (${action.suiviCommunMaintenant}) — \`STATUS.md\`, \`VALIDATION.md\`, cases du brief, lignes de \`TASKS.md\` du plan purgées ; dans le dépôt source, version et \`CHANGELOG.md\` si le plan publie`);
+        }
+        if (action.copieDePlan) {
+          l.push(`   Puis rappeler :\`${action.rappel}\` — le moteur pose \`Clos : <date>\` (point 5), fusionne de nouveau \`main\` si elle a avancé (N0 sur le résultat), pousse le même commit vers \`main\` et vers ${action.copieDePlan.branche} (point 7) et rend le rapport final.`);
+        } else {
+          l.push(`   Puis rappeler :\`${action.rappel}\` — le moteur pose \`Clos : <date>\` (point 5), pousse (point 7) et rend le rapport final.`);
+        }
       }
       break;
     case 'validation-humaine': {
@@ -2332,6 +2420,11 @@ function assembler() {
     // Champs posés pour un plan `Parallèle : oui` seulement : l'état d'un plan sans la ligne reste celui d'avant.
     ...(index.parallele ? { parallele: true } : {}),
     ...(vagueEnCours ? { vagueEnCours } : {}),
+    // Copie de CE plan (P22/S5/T8) : sa branche, son dossier, et si `origin/main` (référence locale, sans fetch en
+    // lecture) la contient déjà — la clôture n'est finie qu'alors. Champ absent hors d'une copie : état d'avant.
+    ...(estCopieDuPlan()
+      ? { copieDePlan: { branche: brancheDuPlan(plan), dossier: affiche(RACINE), mainContient: estContenu('HEAD', REF_MAIN_DISTANTE) } }
+      : {}),
   };
   return { sortie, index };
 }
@@ -2857,7 +2950,103 @@ function balayerCopies() {
     }
   }
   for (const b of autres) lignes.push(`branche ${b} conservée : non fusionnée dans ${git('rev-parse', '--abbrev-ref', 'HEAD') ?? 'la branche courante'}, sans copie`);
-  return { lignes, retirees, restantes, branchesConservees: autres };
+  // Copies de plans clos (P22/S5/T9) : depuis le dossier principal seulement.
+  const p = balayerCopiesDePlan();
+  return { lignes: [...lignes, ...p.lignes], retirees: [...retirees, ...p.retirees], restantes: [...restantes, ...p.restantes], branchesConservees: autres };
+}
+
+// ── Retrait des copies de plan (P22/S5/T9) ─────────────────────────────────────────────────────────────
+// Une copie de plan (dossier frère, branche `plan/P<x>`) se retire depuis le dossier principal SEULEMENT : lancé depuis
+// la copie, le retrait vide le dossier et le désenregistre, mais Windows refuse de supprimer le répertoire courant —
+// exactement le reste « dossier vide, branche oubliée » du cadrage (sonde P22/S2 M7b). « Fusionnée » se juge contre
+// `origin/main` après `fetch`, jamais contre le `main` local. Une copie d'un plan non clos n'est jamais touchée.
+
+/** Index d'un plan tel que `origin/main` le porte (référence locale, à jour après `fetch`), ou `null`. */
+function indexSurMain(p) {
+  const texte = gitBrut('show', `${REF_MAIN_DISTANTE}:plans/${p}/index.md`);
+  if (texte === null) return null;
+  const i = lireIndexTexte(texte.replace(/\r\n/g, '\n'), `origin/main:plans/${p}/index.md`);
+  return i.erreur ? null : i;
+}
+
+/** Noms courts des références sous `prefixe` (`refs/heads/plan/`, `refs/remotes/origin/plan/`). */
+const refsSous = (prefixe) => (git('for-each-ref', '--format=%(refname)', prefixe) ?? '').split('\n').map((l) => l.trim()).filter(Boolean);
+
+let balayagePlansFait = false;
+
+/** Retire les copies des plans clos : `{ lignes, retirees, restantes }`. Une fois par appel du moteur (le prélude, puis
+ * chaque balayage de l'appel, rendraient les mêmes lignes). Pour chaque plan qui a une copie, une branche `plan/P<x>`
+ * (locale ou distante) ou une entrée `copie` au registre : rien tant qu'il n'est pas clos sur `origin/main` ; sinon,
+ * si sa branche est contenue dans `origin/main`, copie retirée (`retirerCopie` : du travail non fusionné la fait
+ * conserver, fichiers nommés), puis — dossier parti — branche locale, branche distante (seulement contenue dans
+ * `origin/main`) et entrée du registre. */
+function balayerCopiesDePlan() {
+  const vide = { lignes: [], retirees: [], restantes: [] };
+  if (balayagePlansFait || dansUneCopieLiee() || !racineDepot()) return vide;
+  balayagePlansFait = true;
+  const registre = lirePlansEnCours();
+  const entrees = registre.erreur ? [] : registre.entrees;
+  const candidats = () => new Set([
+    ...copiesDuDepot().slice(1).map((c) => planDeLaBranche(c.branche)),
+    ...refsSous('refs/heads/plan/').map((r) => planDeLaBranche(r.slice('refs/heads/'.length))),
+    ...refsSous('refs/remotes/origin/plan/').map((r) => planDeLaBranche(r.slice('refs/remotes/origin/'.length))),
+    ...entrees.filter((e) => e.copie).map((e) => e.plan),
+  ].filter(Boolean));
+  if (candidats().size === 0 || !distantOrigin()) return vide;
+  try {
+    gitStrict(['fetch', '--quiet', '--prune', 'origin'], DELAI_RESEAU_MS);
+  } catch (e) {
+    if (!(e instanceof EchecEcriture)) throw e;
+    return { ...vide, lignes: [`copies de plan : git fetch impossible (${e.detail}) — rien n'est retiré (origin/main n'a pas pu être lue à jour)`] };
+  }
+  const lignes = [];
+  const retirees = [];
+  const restantes = [];
+  for (const p of [...candidats()].sort((a, b) => numeroDePlan(a) - numeroDePlan(b))) {
+    if (!indexSurMain(p)?.clos) continue; // plan non clos sur origin/main : jamais touché, même inactif
+    const b = brancheDuPlan(p);
+    const copie = copiesDuDepot().slice(1).find((c) => c.branche === b);
+    const entree = entrees.find((e) => e.plan === p);
+    const chemin = copie?.chemin ?? (entree?.copie && existsSync(entree.copie) ? entree.copie : null);
+    const locale = refExiste(`refs/heads/${b}`);
+    const tete = copie?.tete ?? (locale ? `refs/heads/${b}` : null);
+    if (tete && !estContenu(tete, REF_MAIN_DISTANTE)) {
+      lignes.push(`copie de ${p} conservée : la branche ${b} porte des commits absents de origin/main (plan clos, branche non fusionnée)`);
+      if (chemin) restantes.push(affiche(chemin));
+      continue;
+    }
+    if (chemin) {
+      const r = retirerCopie(chemin, null);
+      lignes.push(...r.lignes.map((l) => `${p} : ${l}`));
+      if (!r.retiree) { restantes.push(affiche(chemin)); continue; } // branches et entrée gardées : repris au prochain passage
+      retirees.push(affiche(chemin));
+    }
+    if (locale) {
+      // Contenue dans `origin/main` (contrôlé ci-dessus) : rien ne s'y perd. `-D` : `-d` jugerait contre le `main`
+      // local ou l'amont, qui peuvent ne pas avoir récupéré la clôture (décision clé de T9).
+      try { gitStrict(['branch', '-D', b]); lignes.push(`${p} : branche ${b} supprimée`); } catch (e) {
+        if (!(e instanceof EchecEcriture)) throw e;
+        lignes.push(`${p} : branche ${b} conservée (${e.detail})`);
+      }
+    }
+    if (refExiste(`refs/remotes/origin/${b}`)) {
+      // Jamais une branche distante qui porte autre chose que ce que `origin/main` contient (critère 1 de T9).
+      if (!estContenu(`refs/remotes/origin/${b}`, REF_MAIN_DISTANTE)) {
+        lignes.push(`${p} : branche distante origin/${b} conservée : elle porte des commits absents de origin/main`);
+      } else {
+        try { gitStrict(['push', '--quiet', 'origin', '--delete', b], DELAI_RESEAU_MS); lignes.push(`${p} : branche distante origin/${b} supprimée`); } catch (e) {
+          if (!(e instanceof EchecEcriture)) throw e;
+          lignes.push(`${p} : branche distante origin/${b} conservée (${e.detail}) — reprise au prochain passage`);
+        }
+      }
+    }
+    if (entree) {
+      const r = lirePlansEnCours();
+      if (!r.erreur) ecrirePlansEnCours(r.entrees.filter((e) => e.plan !== p));
+      lignes.push(`${p} : entrée retirée de ${FICHIER_PLANS_REL}`);
+    }
+  }
+  return { lignes, retirees, restantes };
 }
 
 const brancheExiste = (b) => Boolean(b) && git('rev-parse', '--verify', '--quiet', `refs/heads/${b}`) !== null;
@@ -3082,17 +3271,41 @@ function lancerN0(id) {
  * réappliquent pas après le rebase → question `autostash`, rien n'est poussé. Tout autre échec →
  * `EchecEcriture`. `--autostash` : un fichier suivi modifié que `arbreTrackedSale` laisse passer (le journal
  * des modèles, suivi dans certains projets) ferait refuser `pull --rebase` (P21/S1/T4). */
+let recuperation = 'pull --rebase'; // la récupération du dernier `pousser()`, pour la ligne du journal
 function pousser() {
   // Copie de plan (P22/S3/T5) : la branche `plan/P<n>` se récupère et se pousse vers `origin/plan/P<n>`, nommée —
   // jamais un `git push` nu, qui suivrait l'amont configuré (`origin/main` pour une copie jamais poussée, M3) : la
   // branche du plan n'atteint `main` qu'à la clôture (S5).
   const brancheDePlan = planDeLaBranche(brancheCourante()) ? brancheCourante() : null;
+  // Dossier principal (P22/S5/T8) : des commits entrants qui portent une fusion — la clôture d'une copie de plan —
+  // se récupèrent par une fusion, jamais par un rebase : rebaser les commits locaux sur la clôture périmerait leur
+  // preuve N0 non poussée (sonde P22/S2 M5 : rebase → « périmée », fusion → valide). `--ff` : un `pull.ff=only`
+  // du poste ne doit pas refuser la fusion. Fetch best-effort : en échec, le `pull` dira pourquoi.
+  let parFusion = false;
+  if (!brancheDePlan) {
+    try { gitStrict(['fetch', '--quiet'], DELAI_RESEAU_MS); } catch (e) { if (!(e instanceof EchecEcriture)) throw e; }
+    parFusion = Number(git('rev-list', '--merges', '--count', 'HEAD..@{upstream}') ?? 0) > 0;
+  }
+  recuperation = parFusion ? 'pull --no-rebase' : 'pull --rebase';
+  // Branche de plan : rien à récupérer tant que `origin/plan/P<n>` est contenue dans HEAD — un `pull --rebase` y
+  // aplatirait la fusion de clôture (`Fusion main dans plan/P<n>`, P22/S5) : git ne tient pour « à jour » qu'un
+  // historique linéaire. Sinon `--rebase=merges`, qui garde les fusions.
+  const distanteDePlan = brancheDePlan ? `refs/remotes/origin/${brancheDePlan}` : null;
   const recuperer = brancheDePlan
-    ? (refExiste(`refs/remotes/origin/${brancheDePlan}`) ? ['pull', '--rebase', '--autostash', 'origin', brancheDePlan] : null)
-    : ['pull', '--rebase', '--autostash'];
+    ? (refExiste(distanteDePlan) && !estContenu(distanteDePlan, 'HEAD') ? ['pull', '--rebase=merges', '--autostash', 'origin', brancheDePlan] : null)
+    : parFusion ? ['pull', '--no-rebase', '--ff', '--autostash', '--no-edit'] : ['pull', '--rebase', '--autostash'];
   try {
     if (recuperer) gitStrict(recuperer, DELAI_RESEAU_MS);
   } catch (e) {
+    if (e instanceof EchecEcriture && parFusion && refExiste('MERGE_HEAD')) {
+      const fichiers = (gitBrut('diff', '--name-only', '--diff-filter=U') ?? '').split('\n').map((l) => l.trim()).filter(Boolean);
+      gitBrut('merge', '--abort');
+      return {
+        action: 'question',
+        motif: `la fusion des commits entrants (dont une fusion de clôture) a rencontré un conflit${fichiers.length > 0 ? ` (${fichiers.join(', ')})` : ''} : fusion abandonnée (git merge --abort), rien n'a été poussé`,
+        options: { source: 'fusion-entrante', fichiers },
+      };
+    }
     if (e instanceof EchecEcriture && rebaseEnCours()) {
       gitBrut('rebase', '--abort');
       return {
@@ -3151,12 +3364,140 @@ function ranger(decrire) {
     if (hash) decrire(`incident ${slug} committé (${hash})`);
   }
   const vague = join(RACINE, '.claude', 'vague');
-  if (existsSync(vague)) {
+  // Borné à son plan (P22/S5/T8) : les marqueurs d'une vague d'un AUTRE plan encore en vol dans ce dossier restent.
+  const enVol = lireVagueEnCours();
+  const autreEnVol = enVol && !enVol.erreur && enVol.plan !== plan && (Object.keys(enVol.sessions).length > 0 || enVol.serie.length > 0) ? enVol.plan : null;
+  if (existsSync(vague) && !autreEnVol) {
     rmSync(vague, { recursive: true, force: true });
     decrire('marqueurs transitoires `.claude/vague/` nettoyés');
   }
   // Restes de copies de session (P22/S1/T2) : repris à chaque passage, jamais une copie d'une session non collectée.
   for (const l of balayerCopies().lignes) decrire(`balayage : ${l}`);
+}
+
+// ── Clôture d'un plan dans sa copie (P22/S5/T8) ──────────────────────────────────────────────────────
+// `main` est extrait dans le dossier principal, où un autre plan peut travailler : la clôture fusionne `origin/main`
+// DANS `plan/P<n>`, contrôle le résultat par N0, puis avance `main` par un push en avance rapide du même commit.
+// Jamais de fusion résolue par le moteur, jamais de `push --force`, jamais de rebase de la branche du plan.
+
+/** Fusionne `origin/main` (après `git fetch`) dans la branche du plan, si elle n'y est pas déjà. `null` (rien à
+ * fusionner, ou fusion faite) ou la `question` : arbre sale, conflit (`merge --abort`, copie intacte). Le message
+ * de fusion n'a pas de ligne `Plan: P<n>/S<k>/` : elle rendrait illisible la preuve N0 d'une session (sonde M4). */
+function fusionnerMainDansCopie(decrire) {
+  const b = brancheDuPlan(plan);
+  if (!distantOrigin()) throw new EchecEcriture('clôture en copie', "aucun distant `origin` : la clôture d'une copie de plan avance `main` par un push");
+  gitStrict(['fetch', '--quiet', 'origin'], DELAI_RESEAU_MS);
+  if (!refExiste(REF_MAIN_DISTANTE)) throw new EchecEcriture('clôture en copie', '`origin/main` introuvable après `git fetch`');
+  if (estContenu(REF_MAIN_DISTANTE, 'HEAD')) return null;
+  if (arbreTrackedSale()) {
+    return {
+      action: 'question',
+      motif: `arbre non commité : la fusion de main dans ${b} ne part pas sur des fichiers modifiés`,
+      options: { source: 'arbre-sale' },
+    };
+  }
+  const entrants = Number(git('rev-list', '--count', `HEAD..${REF_MAIN_DISTANTE}`) ?? 0);
+  try {
+    gitStrict(['merge', '--no-ff', '-m', `Fusion main dans ${b}`, REF_MAIN_DISTANTE]);
+  } catch (e) {
+    if (!(e instanceof EchecEcriture)) throw e;
+    if (!refExiste('MERGE_HEAD')) throw e; // refus avant fusion : question `ecriture-echec`
+    const fichiers = (gitBrut('diff', '--name-only', '--diff-filter=U') ?? '').split('\n').map((l) => l.trim()).filter(Boolean);
+    gitStrict(['merge', '--abort']);
+    return {
+      action: 'question',
+      motif: `la fusion de main dans ${b} a rencontré un conflit${fichiers.length > 0 ? ` (${fichiers.join(', ')})` : ''} : fusion abandonnée (git merge --abort), copie et branche intactes, rien n'est poussé vers main`,
+      options: { source: 'fusion-cloture', branche: b, fichiers },
+    };
+  }
+  decrire(`main fusionnée dans ${b} (${gitStrict(['rev-parse', '--short', 'HEAD'])}, ${entrants} commit(s) de origin/main)`);
+  return null;
+}
+
+/** La marque du dernier N0 vert après fusion : dans le dossier Git PROPRE à la copie (`--git-path`, jamais dans
+ * l'arbre — elle n'entre dans aucune empreinte), retirée avec la copie. */
+const cheminMarqueN0Fusion = () => git('rev-parse', '--path-format=absolute', '--git-path', 'workflow-n0-apres-fusion.json');
+
+/** N0 complet (sans `--session`) sur le résultat de la fusion : dû dès que la dernière fusion de la branche absente
+ * de `origin/main` n'est couverte par aucun N0 vert (marque). Une fusion résolue à la main compte aussi. `null`
+ * (vert, ou rien à contrôler) ou la question `n0-apres-fusion` — jamais un N0 vert supposé. */
+function n0ApresFusion(decrire) {
+  const b = brancheDuPlan(plan);
+  const fusion = git('rev-list', '--merges', '-n', '1', 'HEAD', '--not', REF_MAIN_DISTANTE);
+  if (!fusion) return null;
+  const marque = cheminMarqueN0Fusion();
+  let vert = null;
+  try { vert = JSON.parse(readFileSync(marque, 'utf8')).vert ?? null; } catch { /* aucune marque : N0 dû */ }
+  if (vert && estContenu(fusion, vert) && estContenu(vert, 'HEAD')) return null;
+  const tete = git('rev-parse', 'HEAD');
+  const noter = () => { try { writeFileSync(marque, JSON.stringify({ vert: tete, fusion, date: new Date().toISOString() }, null, 2) + '\n'); } catch { /* best-effort : N0 rejoué au prochain passage */ } };
+  let config = null;
+  try { config = JSON.parse(readFileSync(join(RACINE, '.claude', 'n0.json'), 'utf8')); } catch { /* absent ou illisible */ }
+  if (!Array.isArray(config?.commandes) || config.commandes.length === 0) {
+    decrire(`N0 après la fusion de main : sauté (${typeof config?.sansCommande === 'string' ? `projet sans commande : ${config.sansCommande}` : '`.claude/n0.json` absent ou sans commande'})`);
+    noter();
+    return null;
+  }
+  const r = spawnSync(process.execPath, [join(dirname(fileURLToPath(import.meta.url)), 'n0.mjs')], {
+    cwd: RACINE,
+    encoding: 'utf8',
+    timeout: DELAI_N0_MS,
+    windowsHide: true,
+    stdio: ['ignore', 'pipe', 'pipe'],
+    maxBuffer: 50 * 1024 * 1024,
+  });
+  if (r.status === 0) {
+    noter();
+    decrire(`N0 vert sur la fusion de main (${tete.slice(0, 7)}, ${config.commandes.length} commande(s))`);
+    return null;
+  }
+  const rouges = [...String(r.stdout ?? '').matchAll(/^(.+?) → FAIL/gm)].map((m) => m[1].trim());
+  const extrait = `${r.stdout ?? ''}\n${r.stderr ?? ''}`.split('\n').map((l) => l.trim()).filter(Boolean).slice(0, 3).join(' · ');
+  const code = r.error ? `échec de lancement : ${r.error.message}` : r.status === null ? `interrompu (${r.signal ?? 'délai'})` : `code ${r.status}`;
+  return {
+    action: 'question',
+    motif: `N0 rouge sur la fusion de main dans ${b} (${rouges.join(', ') || code}) : rien n'est poussé vers main`,
+    options: { source: 'n0-apres-fusion', branche: b, commandes: rouges, resume: `N0 rouge (${code})${extrait ? ` — ${extrait}` : ''}` },
+  };
+}
+
+/** Reprises de la fusion quand `main` a avancé entre la fusion et le push de la clôture (P22/S5/T8). */
+const REPRISES_PUSH_CLOTURE = 3;
+
+/** Avance `main` : fusion de `origin/main` si besoin, N0 sur le résultat, puis le même commit poussé vers `main` et
+ * vers `plan/P<n>` (`--atomic` : les deux ou aucun ; avance rapide seulement, jamais `--force`). Refusé parce que
+ * `main` a bougé → tout est repris, trois fois au plus, puis question `main-en-mouvement`. `null` : poussé. */
+function pousserCloture(decrire) {
+  const b = brancheDuPlan(plan);
+  for (let reprises = 0; ; reprises++) {
+    const question = fusionnerMainDansCopie(decrire) ?? n0ApresFusion(decrire);
+    if (question) return question;
+    try {
+      gitStrict(['push', '--atomic', 'origin', `${b}:main`, `${b}:${b}`], DELAI_RESEAU_MS);
+      decrire(`clôture poussée : ${b} vers main et vers ${b} (${gitStrict(['rev-parse', '--short', 'HEAD'])}, même commit)`);
+      return null;
+    } catch (e) {
+      if (!(e instanceof EchecEcriture)) throw e;
+      try { gitStrict(['fetch', '--quiet', 'origin'], DELAI_RESEAU_MS); } catch { throw e; }
+      if (estContenu(REF_MAIN_DISTANTE, 'HEAD')) throw e; // refus qui ne vient pas d'une avance de `main`
+      if (reprises >= REPRISES_PUSH_CLOTURE) {
+        return {
+          action: 'question',
+          motif: `main a avancé avant chacun des ${reprises + 1} pushs de la clôture : ${b} n'est pas poussée vers main (Clos : déjà posé dans la copie)`,
+          options: { source: 'main-en-mouvement', branche: b, tentatives: reprises + 1, detail: e.detail },
+        };
+      }
+      decrire(`push de la clôture refusé : main a avancé entre-temps — fusion reprise (${reprises + 1}/${REPRISES_PUSH_CLOTURE})`);
+    }
+  }
+}
+
+/** Le motif du rappel « le suivi commun s'écrit maintenant » de `cloturer`, ou `null` (clôture d'avant P22). */
+function suiviCommunMaintenant() {
+  if (estCopieDuPlan()) return 'copie de plan : `main` vient d\'y être fusionnée, le push de la clôture l\'avance';
+  const r = lirePlansEnCours();
+  const reporte = !r.erreur && r.entrees.some((e) => e.plan === plan && e.suiviReporte);
+  return reporte || suiviCommun().decision === 'reporter' ? 'reporté pendant le plan, une copie de plan existait' : null;
 }
 
 /** Chemin du script, tel qu'on le relance depuis la racine du dépôt (source : `plugin/bin/…`, vendoré : `.claude/workflow/bin/…`). */
@@ -3193,6 +3534,9 @@ function appliquerPlan() {
     return { action, sortie, appliques };
   };
   try {
+    // Copies de plans clos (P22/S5/T9), dossier principal seulement : retirées avant tout le reste — un plan clos sur
+    // `origin/main` dont la copie traîne ne doit pas non plus être aiguillé vers elle.
+    for (const l of balayerCopiesDePlan().lignes) decrire(`balayage : ${l}`);
     // Copie de plan (P22/S3), AVANT tout geste : la copie d'un autre plan refuse (`mauvaise-copie`) ; un plan qui a
     // sa copie ne s'exécute jamais ici — sa création est reprise là où elle s'est arrêtée, puis `ouvrir-copie`.
     const aiguillage = aiguillageCopie();
@@ -3296,7 +3640,7 @@ function appliquerPlan() {
           if (q) return rendre(q);
           const question = pousser();
           if (question) return rendre(question);
-          decrire('poussé (pull --rebase, push)');
+          decrire(`poussé (${recuperation}, push)`);
           tours++;
           continue;
         }
@@ -3322,6 +3666,27 @@ function appliquerPlan() {
           return rendre(action);
         }
         case 'cloturer': {
+          const enCopie = Boolean(sortie.copieDePlan);
+          if (action.avancerMain) {
+            // P22/S5/T8 : `Clos :` posé dans la copie, `main` pas encore avancée — fusion, N0 et push repris.
+            const q = borne();
+            if (q) return rendre(q);
+            const question = pousserCloture(decrire);
+            if (question) return rendre(question);
+            tours++;
+            continue;
+          }
+          if (enCopie) {
+            // P22/S5/T8, étapes 1 et 2, à chaque passage (`main` a pu avancer depuis le dernier) : `origin/main`
+            // fusionnée dans la branche du plan, N0 sur le résultat. Une fusion faite : la branche est à pousser vers
+            // `origin/plan/P<n>` (geste `pousser`), puis la clôture reprend.
+            const q = borne();
+            if (q) return rendre(q);
+            const avant = git('rev-parse', 'HEAD');
+            const question = fusionnerMainDansCopie(decrire) ?? n0ApresFusion(decrire);
+            if (question) return rendre(question);
+            if (git('rev-parse', 'HEAD') !== avant) { tours++; continue; }
+          }
           ranger(decrire);
           const reste = resteDeCloture(sortie);
           const jugement = reste.revues.length > 0 || reste.bloquants.length > 0 || reste.enVol.length > 0;
@@ -3344,23 +3709,34 @@ function appliquerPlan() {
             // P22/S3/T4 : l'entrée du plan quitte le registre des plans commencés (fichier non suivi, sans ligne de
             // journal : un plan seul garde la sortie d'avant).
             desinscrirePlan();
+            // Copie de plan (P22/S5/T8) : le push de la clôture avance `main` — `Clos :` part avec lui.
+            if (enCopie) {
+              const question = pousserCloture(decrire);
+              if (question) return rendre(question);
+              continue;
+            }
             // Point 7 : un seul push, celui de la clôture (un plan clos rend `fini` avant tout `pousser`).
             const amont = etatAmont();
             if (amont && amont.avance > 0 && !arbreTrackedSale()) {
               const question = pousser();
               if (question) return rendre(question);
-              decrire('poussé (pull --rebase, push)');
+              decrire(`poussé (${recuperation}, push)`);
             }
             continue;
           }
           action.reste = reste;
+          // P22/S5/T8 : champs posés seulement quand une copie de plan est en jeu — sinon l'action de 0.69.1.
+          const maintenant = suiviCommunMaintenant();
+          if (maintenant) action.suiviCommunMaintenant = maintenant;
+          if (enCopie) action.copieDePlan = { branche: sortie.copieDePlan.branche, dossier: sortie.copieDePlan.dossier };
           action.rappel = `node ${cheminScript()} ${plan} --appliquer --cloture-faite`;
           return rendre(action, optClotureFaite ? `\`--cloture-faite\` refusé : reste à trier (${[...reste.revues, ...reste.bloquants.map((b) => `${b} en [x]!`), ...reste.enVol.map((id) => `${id} encore inscrite dans ${FICHIER_VAGUE_REL}`), ...reste.copies.map((c) => `copie ${c.chemin}`)].join(', ')})` : null);
         }
         case 'lancer':
           // P22/S3/T4 : au premier lancement d'un plan dans ce dossier, son entrée dans le registre des plans
-          // commencés (non suivi, sans ligne de journal : un plan seul garde la sortie d'avant).
-          inscrirePlan();
+          // commencés (non suivi, sans ligne de journal : un plan seul garde la sortie d'avant). Lancé pendant qu'une
+          // copie de plan existe (P22/S5/T8) : `suiviReporte` — sa clôture rappellera que le suivi commun s'écrit alors.
+          inscrirePlan(action.suiviCommun?.decision === 'reporter' ? { suiviReporte: true } : {});
           return rendre(action);
         default:
           // lancer, reprendre/enqueter (ci-dessus), relire, transmettre, question, validation-humaine,
@@ -3536,7 +3912,9 @@ function aiguillageCopie() {
   }
   const etatCopie = etatCopieDePlan();
   if (!etatCopie.branche && !etatCopie.distante && !etatCopie.copie) return null;
-  if (indexDe(plan)?.clos) return null;
+  // Un plan clos — ici, ou sur `origin/main` quand ce dossier n'a pas encore récupéré la clôture faite dans sa copie
+  // (P22/S5/T9) — n'est jamais renvoyé vers sa copie : elle ne serait pas recréée pour rien.
+  if (indexDe(plan)?.clos || indexSurMain(plan)?.clos) return null;
   return { copieDuPlan: etatCopie };
 }
 
