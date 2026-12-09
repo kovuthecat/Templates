@@ -3,45 +3,45 @@
   "session": "P22/S8",
   "portee": "complete",
   "resultat": "PASS",
-  "empreinte": "0abb6335fed767180d650bb1b80e12ac95931cd20ae913c984df9fe4ab34310c",
+  "empreinte": "edcb9ecda8fc0aea0ded2e56c22a4cc30104165dd2c272ad94b22d4a31bbe42a",
   "nonSuivis": [],
-  "date": "2026-12-09T22:28:31.444Z",
+  "date": "2026-12-09T22:59:41.670Z",
   "commandes": [
     {
       "nom": "tester-hooks",
       "cmd": "node tests/tester-hooks.mjs",
       "code": 0,
-      "dureeMs": 150218
+      "dureeMs": 134277
     },
     {
       "nom": "tester-scripts",
       "cmd": "node tests/tester-scripts.mjs",
       "code": 0,
-      "dureeMs": 794151
+      "dureeMs": 720917
     },
     {
       "nom": "tester-renvois",
       "cmd": "node tests/tester-renvois.mjs",
       "code": 0,
-      "dureeMs": 161
+      "dureeMs": 321
     },
     {
       "nom": "tester-preuves",
       "cmd": "node tests/tester-preuves.mjs",
       "code": 0,
-      "dureeMs": 27486
+      "dureeMs": 26669
     },
     {
       "nom": "tester-mods",
       "cmd": "node tests/tester-mods.mjs",
       "code": 0,
-      "dureeMs": 8967
+      "dureeMs": 8691
     },
     {
       "nom": "publier-dry-run",
       "cmd": "node plugin/bin/publier.mjs --dry-run --sans-tests",
       "code": 0,
-      "dureeMs": 942
+      "dureeMs": 839
     }
   ]
 }
