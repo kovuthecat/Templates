@@ -5913,6 +5913,100 @@ cas('P22/T4 `.git` du dossier principal en fichier → question `second-plan` à
   return null;
 });
 
+cas('P22/T5 deux plans, deux dossiers (vrais worktrees) : P1 sale dans le principal, P2 dans sa copie — vague en série (copie de plan), session factice committe, prouve, pousse : origin/plan/P2 avancée, origin/main inchangée', () => {
+  const { cwd, bare, copie } = deuxPlans('workflow-p22s3-deux-');
+  paApp(cwd, 'P1');
+  appendFileSync(join(cwd, 'src', 'p1.mjs'), '// P1 en cours, non commité\n');
+  writeFileSync(join(cwd, 'src', 'p1-nouveau.mjs'), 'export const y = 2;\n');
+  paApp(cwd, 'P2', ['--reponse-second-plan', 'copie']);
+  // Dans la copie : la vague `Parallèle : oui` repasse en série, motif « copie de plan », jamais le conseil rapatrier-git.
+  const l1 = paApp(copie, 'P2');
+  if (l1.action?.action !== 'lancer' || l1.action.parallele !== false || l1.action.sessions.map((s) => s.session).join() !== 'S1') return `lancer en série de S1 attendu : ${l1.sortie}`;
+  if (l1.action.motifSerie !== "copie de plan : les sessions d'une vague y tournent une à la fois") return `motif : ${l1.action.motifSerie}`;
+  if (l1.action.sessions[0].agent?.isolation || l1.action.sessions[0].prompt) return 'une session en série n\'a ni isolation ni prompt de copie';
+  if (!l1.action.texte.includes("   En série (plan `Parallèle : oui`) : copie de plan : les sessions d'une vague y tournent une à la fois.")) return `annonce : ${l1.action.texte}`;
+  if (l1.action.suiviCommun?.decision !== 'reporter' || !l1.action.texte.includes('   Suivi commun reporté (copie de plan (branche plan/P2) : le suivi commun s\'écrit à la clôture du plan, sur main) : les sessions n\'écrivent ni `TASKS.md`, ni `STATUS.md`, ni `VALIDATION.md`, ni `PROJECT_BRIEF.md`, ni version, ni `CHANGELOG.md` — ils s\'écrivent à la clôture du plan ; l\'index du plan et chaque `S<k>.md` s\'écrivent normalement.')) return `consigne de suivi reporté attendue :\n${l1.action.texte}`;
+  if (existsSync(join(copie, '.claude', 'vague-en-cours.json'))) return 'jamais de fichier de vague dans une copie de plan';
+  if (lireRegistre(copie)?.map((e) => e.plan).join() !== 'P2') return `registre de la copie : P2 attendu : ${JSON.stringify(lireRegistre(copie))}`;
+  const inscr = lancer(PROCHAINE_ACTION, ['P2', '--appliquer', '--lancee', 'S1', '--agent', 'a1'], copie);
+  if (inscr.code !== 2 || !/copie liée du dépôt/.test(inscr.sortie)) return `--lancee refusé dans une copie attendu : ${inscr.sortie}`;
+  // Une session factice de P2 : commit de tâche, N0 dans la copie, preuve commitée.
+  const mainAvant = teteDistante(bare, 'main');
+  commitTacheP(copie, 'P2', 'S1', 'T1', 'src/p2a.mjs');
+  const n0 = lancer(N0, ['--session', 'P2/S1'], copie);
+  if (n0.code !== 0 || /non suivis/.test(n0.sortie)) return `N0 vert dans la copie attendu : ${n0.sortie}`;
+  git(copie, 'add', '--', 'plans/P2/S1.n0.json');
+  git(copie, 'commit', '-q', '-m', 'test(P2): preuve N0 de S1');
+  const r = paApp(copie, 'P2');
+  if (r.code !== 0 || r.action?.action !== 'relire' || r.action.sessions.map((s) => s.session).join() !== 'S1') return `relire S1 attendu après coche et push (aucun arrêt « arbre sale ») : ${r.sortie}`;
+  if (!r.appliques.some((l) => /^S1 cochée \[x\]/.test(l)) || !r.appliques.includes('poussé (pull --rebase, push)')) return `coche et push attendus : ${JSON.stringify(r.appliques)}`;
+  if (verifierPreuve(copie, 'P2/S1').ok !== true) return `preuve de P2/S1 invalide : ${JSON.stringify(verifierPreuve(copie, 'P2/S1'))}`;
+  if (teteDistante(bare, 'plan/P2') !== gitSortie(copie, 'rev-parse', 'HEAD')) return 'origin/plan/P2 avancée jusqu\'à la copie attendue';
+  if (teteDistante(bare, 'main') !== mainAvant) return 'origin/main inchangée attendue';
+  if (amontDe(copie, 'plan/P2') !== 'origin/plan/P2') return 'l\'amont de la copie reste origin/plan/P2';
+  // Chaque dossier ne voit que ses fichiers : le travail en cours de P1 est intact, la copie propre.
+  const salesP1 = gitSortie(cwd, 'status', '--porcelain', '--untracked-files=all');
+  if (!salesP1.includes('src/p1.mjs') || !salesP1.includes('src/p1-nouveau.mjs')) return `travail de P1 intact attendu dans le principal : ${salesP1}`;
+  if (!depotPropre(copie) || existsSync(join(copie, 'src', 'p1-nouveau.mjs'))) return 'la copie ne voit pas les fichiers de P1';
+  if (existsSync(join(cwd, 'plans', 'P2', 'S1.n0.json'))) return 'le principal ne voit pas les fichiers de P2';
+  return null;
+});
+
+cas('P22/T5 `--suivi-commun` : `reporter` dans le principal et dans la copie, `ecrire` dans un dépôt sans copie de plan ; prompt d\'une vague parallèle porte la consigne', () => {
+  const { cwd, copie } = deuxPlans('workflow-p22s3-suivi-');
+  paApp(cwd, 'P1');
+  const sansCopie = lancer(PROCHAINE_ACTION, ['--suivi-commun'], cwd);
+  if (sansCopie.code !== 0 || sansCopie.sortie !== 'ecrire — aucune copie de plan dans le dépôt\n') return `ecrire attendu avant la copie : ${sansCopie.sortie}`;
+  paApp(cwd, 'P2', ['--reponse-second-plan', 'copie']);
+  for (const d of [cwd, copie]) {
+    const t = lancer(PROCHAINE_ACTION, ['--suivi-commun'], d);
+    if (t.code !== 0 || !t.sortie.startsWith('reporter — ')) return `reporter attendu dans ${d} : ${t.sortie}`;
+    const j = JSON.parse(lancer(PROCHAINE_ACTION, ['--suivi-commun', '--json'], d).sortie);
+    if (j.suiviCommun !== 'reporter' || !j.motif) return `JSON reporter attendu : ${JSON.stringify(j)}`;
+  }
+  const usage = lancer(PROCHAINE_ACTION, ['P1', '--suivi-commun'], cwd);
+  if (usage.code !== 2) return `--suivi-commun avec un plan : refus d'usage attendu : ${usage.sortie}`;
+  // P1, resté dans le principal : son lancement porte la consigne (une copie de plan existe dans le dépôt).
+  const p1 = pa(cwd, 'P1');
+  if (p1.action?.action !== 'lancer' || p1.action.suiviCommun?.decision !== 'reporter' || !/^copie de plan dans le dépôt \(plan\/P2 : .*-P2\) : aucun plan n'écrit le suivi commun avant sa clôture$/.test(p1.action.suiviCommun.motif)) return `P1 : lancer avec suivi reporté attendu : ${p1.sortie}`;
+  if (!p1.action.texte.includes(`   Suivi commun reporté (${p1.action.suiviCommun.motif}) : les sessions n'écrivent ni \`TASKS.md\``)) return `annonce de P1 sans la consigne :\n${p1.action.texte}`;
+  // Vague parallèle dans un dossier principal où une copie de plan existe : chaque prompt porte la consigne.
+  const par = planParallele('workflow-p22s3-suivi-par-');
+  const autre = `${par}-P5`;
+  dossiersTemporaires.push(autre);
+  git(par, 'worktree', 'add', '-q', '-b', 'plan/P5', autre, 'HEAD');
+  const l = pa(par, 'P9');
+  if (l.action?.action !== 'lancer' || l.action.parallele !== true) return `lancer parallèle attendu : ${l.sortie}`;
+  for (const s of l.action.sessions) {
+    if (!s.prompt.includes("n'écris ni `TASKS.md`, ni `STATUS.md`, ni `VALIDATION.md`, ni `PROJECT_BRIEF.md`, ni version, ni `CHANGELOG.md` — ils s'écrivent à la clôture du plan.")) return `prompt de ${s.session} sans consigne :\n${s.prompt}`;
+  }
+  const temoin = pa(planParallele('workflow-p22s3-suivi-temoin-'), 'P9');
+  if (temoin.action.sessions.some((s) => /Suivi commun/.test(s.prompt)) || 'suiviCommun' in temoin.action) return 'sans copie de plan : ni consigne ni champ';
+  if (lancer(PROCHAINE_ACTION, ['--suivi-commun'], planParallele('workflow-p22s3-suivi-ecrire-')).sortie !== 'ecrire — aucune copie de plan dans le dépôt\n') return 'ecrire attendu dans un dépôt sans copie';
+  return null;
+});
+
+cas('P22/T5 copie d\'un autre plan → question `mauvaise-copie` (lecture et --appliquer), aucun lancer', () => {
+  const { cwd, copie } = deuxPlans('workflow-p22s3-mauvaise-');
+  paApp(cwd, 'P1');
+  paApp(cwd, 'P2', ['--reponse-second-plan', 'copie']);
+  const principal = gitSortie(cwd, 'rev-parse', '--path-format=absolute', '--show-toplevel');
+  for (const r of [paApp(copie, 'P1'), pa(copie, 'P1')]) {
+    const v = verifierQuestion(r, {
+      source: 'mauvaise-copie', entete: 'P1',
+      question: 'Ce dossier est la copie de P2 : où exécuter P1 ?',
+      options: [
+        `1. Ouvrir la conversation de P1 dans le dossier principal (\`${principal}\`), puis y lancer \`/orchestrer-plan P1\` — débloque P1`,
+        '2. Continuer P2 dans ce dossier : `/orchestrer-plan P2` — P1 attend',
+      ],
+      reste: 'rien',
+    });
+    if (v) return v;
+  }
+  if (lireRegistre(copie)?.some((e) => e.plan === 'P1')) return 'P1 jamais inscrit dans la copie de P2';
+  return null;
+});
+
 // ── Contrat de lecture : première ligne `<action> — …`, sur toutes les actions rendues ci-dessus ────
 
 cas('P20/T8 contrat : chaque action rendue par les cas du moteur porte `texte`, première ligne `<action> — …` (ou nue : pousser, fini, cloturer)', () => {
