@@ -68,3 +68,5 @@ dit que le N2 « n'arrête pas le plan ». La contradiction se résout ici en fa
 ## Suite
 
 Plan : `plans/P23/index.md`.
+
+Fait en 0.71.0 (P23) : tag `v0.71.0`, publié sur le dépôt de diffusion (commit `4a29ea4`).
