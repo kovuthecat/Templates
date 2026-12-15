@@ -7,6 +7,12 @@
 - [ ] Sans blocage, suspectes seules : cosme-diy · trieur-plex · extension-firefox · Veilleur · DrumsTraining
 - Blocs clos (projets revus, P17) archivés : `docs/archives/TASKS-2026-10-16.md`
 
+## Plan P23 — un plan s'enchaîne seul (`plans/P23/index.md`)
+- T1 — `verifier-plan` refuse `validation-humaine` dans un plan neuf · → plans/P23/S1.md
+- T2 — `/nouveau-plan` : étape « Maquettes à trancher » · → plans/P23/S2.md
+- T3 — Règles : trois critères d'arrêt, N2 qui n'arrête rien · → plans/P23/S2.md
+- T4 — Publication 0.71.0 · → plans/P23/S3.md
+
 ## Suites de la revue externe — plans 1 et 2 (`plans/P19/index.md`, `plans/P20/index.md`)
 - [ ] À faire par l'utilisateur : retirer de `~/.claude/plugins/installed_plugins.json` l'entrée
   `workflow@templates` v0.55.0 (`projectPath` `C:\Users\kovu\Projets\Templates`), doublon dû à la casse du chemin
