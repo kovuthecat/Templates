@@ -558,6 +558,35 @@ cas(`assertion 11 — aucune mention de wave.lock sous plugin/** hors MIGRATION.
   return null;
 });
 
+// ── Assertion 12 — le refus de `validation-humaine` renvoie à une étape qui existe (P23/S2/T3) ────
+// Le motif de l'écart n°5 de verifier-plan.mjs dit « Maquettes à trancher » : si la skill ne porte plus
+// ce titre (`## Étape … — Maquettes à trancher …`), le refus renvoie à rien. Le titre est cherché sur une
+// ligne de titre, pas en sous-chaîne libre : une simple mention dans un paragraphe ne suffit pas.
+const TITRE_MAQUETTES = 'Maquettes à trancher';
+cas('assertion 12 — motif de l\'écart n°5 (verifier-plan.mjs) cite « Maquettes à trancher » et la skill nouveau-plan porte ce titre', () => {
+  const verifier = readFileSync(join(PLUGIN, 'bin', 'verifier-plan.mjs'), 'utf8');
+  const lignesMotif = verifier.split('\n').filter((l) => /ne s\\?'écrit plus/.test(l));
+  if (lignesMotif.length === 0) return 'verifier-plan.mjs : motif « ne s\'écrit plus » (écart n°5) introuvable';
+  if (!lignesMotif.some((l) => l.includes(TITRE_MAQUETTES))) return `verifier-plan.mjs : le motif de l'écart n°5 ne cite plus « ${TITRE_MAQUETTES} »`;
+  const skill = readFileSync(join(PLUGIN, 'skills', 'nouveau-plan', 'SKILL.md'), 'utf8').replace(/\r\n/g, '\n');
+  if (!/^## Étape [\w]+ — Maquettes à trancher/m.test(skill)) return `nouveau-plan/SKILL.md : aucun titre « ## Étape … — ${TITRE_MAQUETTES} »`;
+  return null;
+});
+
+// ── Assertion 13 — trois critères d'arrêt, plus de « jugement N2 » parmi eux (P23/S2/T3) ──────────
+cas('assertion 13 — nouveau-plan/SKILL.md et squelette-session.md : plus de « jugement N2 », trois critères numérotés dans « Si bloqué »', () => {
+  const skill = readFileSync(join(PLUGIN, 'skills', 'nouveau-plan', 'SKILL.md'), 'utf8').replace(/\r\n/g, '\n');
+  const squelette = readFileSync(join(PLUGIN, 'skills', 'nouveau-plan', 'references', 'squelette-session.md'), 'utf8').replace(/\r\n/g, '\n');
+  if (/jugement N2/.test(skill)) return 'nouveau-plan/SKILL.md : « jugement N2 » encore cité';
+  if (/jugement N2/.test(squelette)) return 'squelette-session.md : « jugement N2 » encore cité (critère d\'arrêt n°4)';
+  const debut = squelette.indexOf('### Si bloqué');
+  const fin = squelette.indexOf('### Message de commit');
+  if (debut < 0 || fin < debut) return 'squelette-session.md : section « Si bloqué » introuvable';
+  const criteres = squelette.slice(debut, fin).split('\n').filter((l) => /^\d+\. /.test(l));
+  if (criteres.length !== 3) return `squelette-session.md : « Si bloqué » compte ${criteres.length} critère(s) numéroté(s), 3 attendus`;
+  return null;
+});
+
 // ── Verdict ──────────────────────────────────────────────────────────────────────────────────
 if (echecs > 0) {
   console.log(`\n${echecs} cas en échec.`);

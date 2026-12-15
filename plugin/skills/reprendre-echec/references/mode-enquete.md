@@ -39,8 +39,8 @@ ENQUETE: PISTE|OPTIONS · MOTIF: <une phrase> · RAPPORT: <chemin>
   **Et une ligne mécanique en tête du rapport**, sous `Mesure :` : `Auto : oui · option <m>` si
   l'option recommandée est un correctif localisé (`WORKFLOW.md` §9a, les quatre conditions) ou un
   geste dans l'objectif inchangé du plan, réversible et jugé par la gate de la session ;
-  `Auto : non` dès qu'elle étend l'objectif, touche l'irréversible, élargit une permission, ou
-  qu'un jugement N2 départage les options. L'orchestrateur applique `oui` sans te demander (action `enqueter`).
+  `Auto : non` dès qu'elle étend l'objectif, touche l'irréversible ou élargit une permission (un
+  jugement d'aspect ne fait plus rendre une question : option la plus sobre, consignée). L'orchestrateur applique `oui` sans te demander (action `enqueter`).
 
 Ne jamais rendre `PISTE` sur une piste déjà présente dans « Déjà écarté » : ce serait faire
 repayer le chemin que cette section existe pour épargner. Si tout ce qui vient est déjà écarté,

@@ -28,11 +28,12 @@ que quelque chose a cassé (nature de l'échec : `WORKFLOW.md` §9a) :
 | `prémisse` fausse, **mais mesure commitée + remède dans ta zone + objectif intact + aucun critère d'arrêt touché** | **amendement** (`WORKFLOW.md` §9a) : tu l'écris dans « Écarts au plan » de ton `S<k>.md` (commit séparé, repère `Amendement :`), tu continues |
 | `prémisse` fausse, hors des deux cas ci-dessus | tu t'arrêtes : l'objectif ou le périmètre du plan change, et ça, c'est un choix |
 
-**Un choix qui t'arrête** (`WORKFLOW.md` §1, les quatre critères) s'écrit dans
+**Un choix qui t'arrête** (`WORKFLOW.md` §1, les trois critères) s'écrit dans
 `plans/P<n>/S<k>.question.md` (gabarit : `reprendre-echec/references/gabarit-question.md`), après
 avoir **committé le travail en cours** (WIP, repère `Plan:`) ; puis `VERDICT: QUESTION`. Si un message
 te rend la réponse, reprends avec elle. Au `PASS`, ne supprime rien : le moteur retire le fichier
-une fois consommé.
+une fois consommé. **Un choix d'aspect n'en est pas un** : suis `DESIGN_SPEC.md` et la maquette, sinon
+l'option la plus sobre, consignée dans `VALIDATION.md` (« choix pris sans toi : … »), et continue.
 
 **Budget en hypothèses** : jusqu'à 3 hypothèses **distinctes**, chacune inscrite dans « Déjà écarté »
 avant la suivante, **une correction chacune**, N0 jugeant chacune ; arrêt sur hypothèse répétée, ou

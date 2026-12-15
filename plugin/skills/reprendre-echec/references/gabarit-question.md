@@ -1,7 +1,7 @@
 # Gabarit — la question d'une session arrêtée sur un choix
 
 Annexe de `EXECUTANT.md` et de `/orchestrer-plan` (action `transmettre`). Une session qui tombe sur
-un **choix** qu'elle n'a pas reçu (les quatre critères d'arrêt de `EXECUTANT.md`) l'écrit dans
+un **choix** qu'elle n'a pas reçu (les trois critères d'arrêt de `EXECUTANT.md`) l'écrit dans
 `plans/P<n>/S<k>.question.md`, le **committe**, puis rend `VERDICT: QUESTION`. Ce n'est pas un échec :
 aucun `.echec.md`, aucune reprise ni enquête décomptée.
 

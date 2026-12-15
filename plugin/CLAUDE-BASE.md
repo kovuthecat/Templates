@@ -22,7 +22,7 @@ déjà écrit dans un fichier ne se recopie pas ici (`docs/decisions/2026-08-30-
 
 ## Maquettes
 
-Toute maquette (écran, planche, variantes à départager) se **publie en Artifact** et s'ouvre pour
+Toute maquette (écran, planche, variantes à départager), **avant la rédaction du plan** (`/nouveau-plan`), se **publie en Artifact** et s'ouvre pour
 l'utilisateur sans qu'il le demande : jamais un fichier local seul, ni une description dans la
 conversation. Elle porte **ses choix dans la page** : cases à cocher près de chaque planche,
 recommandation pré-cochée et dite, remarques libres, bouton « Copier mes choix » qui rend le texte à

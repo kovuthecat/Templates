@@ -13,9 +13,11 @@ départ**, la lecture reste ouverte (diagnostiquer n'est borné par rien), seule
 périmètre d'écriture fermé, livrable = commits sous gate N0. Régime **ouvert** : réponse qu'à l'exécution, donc branche jetable poussée,
 budget écrit, N0 en fin, livrable = **preuve mesurée** ; il se lance dès la première prémisse comportementale non sondable.
 
-**Demander quand il y a un choix, agir quand il y a une gate.** Quatre choses, liste fermée : l'irréversible ; un contrat
-public/schéma/dépendance à changer ; un objectif qui bouge ; un jugement esthétique ou produit (N2). Le reste — remède nommé, réversible,
-jugé par une gate — se fait **sans demander**, se rapporte après.
+**Demander quand il y a un choix, agir quand il y a une gate.** Trois choses, liste fermée : l'irréversible ; un contrat
+public/schéma/dépendance à changer ; un objectif qui bouge (un choix produit qui change ce qui est livré en est un). Le reste — remède
+nommé, réversible, jugé par une gate — se fait **sans demander**, se rapporte après. Un jugement d'aspect n'en est pas un : avant le plan,
+maquette (`/nouveau-plan`) ; en cours de plan, suivre `DESIGN_SPEC.md`, sinon l'option la plus sobre, consignée dans `VALIDATION.md`
+(« choix pris sans toi : … »), et continuer.
 
 ## 2. Choix du modèle
 **Opus** : design, bug non localisé, scope flou, arbitrage produit. **Sonnet** : cadré, jugement de code, complexité moyenne (bug isolé,
@@ -102,7 +104,8 @@ Lis ${CLAUDE_PLUGIN_ROOT}/EXECUTANT.md en entier avant ton premier geste : il po
 - **Plan entier** : `/orchestrer-plan` appelle à chaque tour `prochaine-action.mjs P<n> --appliquer`. Le moteur fait lui-même les gestes
   mécaniques, un commit chacun (cocher `[x]`/`[x]!`, committer la revue, N0 de session et sa preuve, pousser, supprimer les rapports
   obsolètes, tenir `Remédiation Opus :`, clôturer), puis rend l'action qui demande un agent ou un humain. L'orchestrateur relaie son `texte`
-  et l'exécute ; il ne décide rien. Seule une `validation-humaine` arrête entre deux vagues.
+  et l'exécute ; il ne décide rien. Rien n'arrête entre deux vagues qu'une `question` (§9c) ; `validation-humaine` n'est plus lue que dans
+  les plans écrits avant 0.71.0.
 
 **Deux modes de plan.** `Parallèle : non` (ou ligne absente) : une session à la fois dans le dossier du plan, aucun
 worktree par session. `Parallèle : oui` : toutes les sessions d'une vague partent ensemble, chacune dans sa copie isolée
@@ -131,7 +134,7 @@ contexte, même après une longue attente. Agent introuvable : réponse écrite 
 non bloquant : erreurs console, contenu, 4xx/5xx, responsive. **N2 humain**, non bloquant : jugement esthétique/UX/ton, **rien d'autre**. Le
 N1 se joue **dans la session**, sous-agent compris (`/verif-visuelle`) ; le bandeau d'une fiche déclare `Environnement : Desktop (navigateur
 requis)` quand il est structurant, `indifférent` sinon. Sans navigateur in-app : commande dev et checklist manuelle ; jamais de Playwright
-ni de capture scriptée. Ce que le navigateur constate seul ne va pas dans `VALIDATION.md` ; le N2 s'y consigne et **n'arrête pas le plan**.
+ni de capture scriptée. Ce que le navigateur constate seul ne va pas dans `VALIDATION.md` ; le N2 s'y consigne et **n'arrête pas le plan** ; le choix d'aspect qui décide de la construction se tranche sur maquette avant le plan.
 `/revue-d-usage` n'est pas un niveau (la grille reste à trois) ; sur passe esthétique demandée, Claude propose sur le N2, sans trancher.
 
 ## 7. Garde-fous appliqués (hooks)
