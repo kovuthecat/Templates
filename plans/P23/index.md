@@ -22,7 +22,7 @@ déclencheur de l'étape « Maquettes à trancher » se resserre (question posé
 | Session | Tâches | Titre | Modèle | Effort | Env. | Dépend de | Zone modifiée | Statut |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | [S1](S1.md) | T1 | Le contrôle du plan refuse `validation-humaine` | Sonnet | medium | — | — | `plugin/bin/verifier-plan.mjs` · `tests/tester-scripts.mjs` · `tests/fixtures/plans/` | [x] 2026-12-15 |
-| [S2](S2.md) | T2-T3 | Textes : maquettes avant le plan, N2 qui n'arrête rien | Sonnet | high | — | S1 | `plugin/skills/nouveau-plan/` · `plugin/agents/verificateur-plan.md` · `plugin/WORKFLOW.md` · `plugin/EXECUTANT.md` · `plugin/CLAUDE-BASE.md` · `plugin/skills/orchestrer-plan/SKILL.md` · `plugin/skills/reprendre-echec/references/mode-enquete.md` · `tests/tester-renvois.mjs` | [ ] |
+| [S2](S2.md) | T2-T3 | Textes : maquettes avant le plan, N2 qui n'arrête rien | Sonnet | high | — | S1 | `plugin/skills/nouveau-plan/` · `plugin/agents/verificateur-plan.md` · `plugin/WORKFLOW.md` · `plugin/EXECUTANT.md` · `plugin/CLAUDE-BASE.md` · `plugin/skills/orchestrer-plan/SKILL.md` · `plugin/skills/reprendre-echec/references/mode-enquete.md` · `tests/tester-renvois.mjs` | [x] 2026-12-15 |
 | [S3](S3.md) | T4 | Publication 0.71.0 | Haiku | medium | — | S2 | `plugin/.claude-plugin/plugin.json` · `plugin/mods/garde-fous/.claude-plugin/plugin.json` · `plugin/mods/affichage/.claude-plugin/plugin.json` · `plugin/mods/affichage/tests/fixtures-plan.ts` · `plugin/mods/garde-fous/tests/fixture-index.ts` · `CHANGELOG.md` · `plugin/MIGRATION.md` · `docs/decisions/2026-12-15-un-plan-s-enchaine-seul-maquettes-avant-le-plan.md` | [ ] |
 
 <!-- Statut : [ ] à faire · [x] fait, revue sans bloquant · [x]! fait, revue à bloquant non trié -->
