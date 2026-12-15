@@ -7,11 +7,10 @@
 - [ ] Sans blocage, suspectes seules : cosme-diy · trieur-plex · extension-firefox · Veilleur · DrumsTraining
 - Blocs clos (projets revus, P17) archivés : `docs/archives/TASKS-2026-10-16.md`
 
-## Plan P23 — un plan s'enchaîne seul (`plans/P23/index.md`)
-- T1 — `verifier-plan` refuse `validation-humaine` dans un plan neuf · → plans/P23/S1.md
-- T2 — `/nouveau-plan` : étape « Maquettes à trancher » · → plans/P23/S2.md
-- T3 — Règles : trois critères d'arrêt, N2 qui n'arrête rien · → plans/P23/S2.md
-- T4 — Publication 0.71.0 · → plans/P23/S3.md
+## Suites du plan P23 — à faire par l'utilisateur (`plans/P23/index.md`, publié en 0.71.0)
+- [ ] Mesurer H1 sur les trois prochains plans d'un projet à écrans : une ligne « choix pris sans toi » dans
+  `VALIDATION.md` pour un choix qui aurait dû passer par une maquette resserre l'étape « Maquettes à trancher »
+- [ ] Les plans déjà écrits gardent leurs arrêts `validation-humaine` ; en lever un à la main : voir `plugin/MIGRATION.md`, 0.71.0
 
 ## Suites de la revue externe — plans 1 et 2 (`plans/P19/index.md`, `plans/P20/index.md`)
 - [ ] À faire par l'utilisateur : retirer de `~/.claude/plugins/installed_plugins.json` l'entrée
@@ -30,6 +29,11 @@
   (dossier parent, hors dépôt) les dossiers frères `<projet>-P<n>`
 - [ ] Limite relevée à la clôture : `--retirer-copies` ne reconnaît pas comme fusionnée une copie de session dont les
   commits ont été rejoués sous un autre hash (merge par le moteur) ; retrait manuel après `git cherry main <branche>`
+
+## Backlog des revues P23 (non bloquant, `plans/P23/S<k>.revue.md` versées)
+- **S1** — `verifier-plan.mjs:121` : le motif de l'écart n°5 (~250 caractères) est reconstruit à chaque vague ; une constante de module suffirait.
+- **S2** — `verificateur-plan.md:29` et `:37` : `gate` cité dans les contrôles 5 et 9 (doublon) ; `WORKFLOW.md:134` (§6) et `mode-enquete.md:43` : lignes allongées, à resserrer à la prochaine passe.
+- **S3** — rien.
 
 ## Backlog des revues P22 (non bloquant, `plans/P22/S<k>.revue.md` versées)
 - **S1** — `prochaine-action.mjs` : espace manquante après « Puis rappeler : » ; `inventaireCopies()` appelé deux fois par passage ; un orphelin sans `.git` est supprimé sans autre contrôle (fenêtre étroite).
