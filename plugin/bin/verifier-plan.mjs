@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // Contrôles mécaniques seulement. Le jugement sémantique reste à verificateur-plan.
 // Format canonique dans S<n>.md : - Lire : `chemin` / - Modifier : `chemin` (créer).
+// Porte aussi le contrôle n°5 : `validation-humaine` refusé dans un plan neuf (P23).
 import { readFileSync, readdirSync, existsSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { resolve, relative, dirname, isAbsolute } from 'node:path';
@@ -110,8 +111,16 @@ try {
     // Mot-clé de vague écrit après les deux-points : le lecteur le lit (le moteur s'arrête), mais la forme
     // n'est pas canonique — écart mécanique, à corriger dans le plan (P21/S1/T1, incidents EBM-MSPv2
     // 2026-10-25 et nova 2026-11-23). Une extension ne réécrit pas une vague déjà livrée.
-    if (v.labelHorsGras && !(extension && ids.length > 0 && ids.every(id => sessions.find(s => s.id === id)?.terminee))) {
+    const vagueLivree = extension && ids.length > 0 && ids.every(id => sessions.find(s => s.id === id)?.terminee);
+    if (v.labelHorsGras && !vagueLivree) {
       signaler(plan, 4, `vague ${v.numero} : mot-clé de vague hors du gras (\`**Vague ${v.numero} — <mot>** :\` attendu, <mot> = validation-humaine ou reprise-manuelle)`);
+    }
+    // Contrôle 5 — `validation-humaine` ne s'écrit plus (P23/S1/T1) : le moteur continue de le lire (plans déjà
+    // écrits), mais un plan neuf le refuse ; une extension en avertit seulement, et pas sur une vague livrée.
+    if (v.validationHumaine) {
+      const motif = '`validation-humaine` ne s\'écrit plus — un choix d\'aspect se tranche sur maquette avant la rédaction (`/nouveau-plan`, « Maquettes à trancher ») ; un jugement sur le résultat va dans `VALIDATION.md` sans arrêter le plan';
+      if (!extension) signaler(plan, 5, `vague ${v.numero} : ${motif}`);
+      else if (!vagueLivree) avertissements.push(`Vague ${v.numero} : ${motif}`);
     }
     for (const id of ids) {
       const s = sessions.find(s => s.id === id);

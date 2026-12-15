@@ -4763,6 +4763,69 @@ for (const [nom, fixture, refs, vague, ligne, canonique, suivante] of [
   });
 }
 
+// ── P23/S1/T1 : `validation-humaine` refusé dans un plan neuf (écart n°5) ──────────────────────────
+
+/** `verifier-plan P9 --json` sur un plan neuf (sans `--extension`) ou une extension : fiches valides par session,
+ * `.claude/n0.json` en `sansCommande` (la fixture déclare `Preuve N0 : non requise`). */
+function verifierP23(cwd, extension) {
+  for (const id of analyserIndex(indexDe(cwd)).sessions.map((s) => s.session)) {
+    const n = id.slice(1);
+    writeFileSync(join(cwd, 'plans', 'P9', `${id}.md`),
+      `## T${n} — x\n### Objectif\nx\n### Lire / Modifier\n- Modifier : \`src/s${n}.mjs\`\n### Validation\n- N0 auto : \`node n0.mjs\`\n`);
+  }
+  mkdirSync(join(cwd, '.claude'), { recursive: true });
+  writeFileSync(join(cwd, '.claude', 'n0.json'), JSON.stringify({ commandes: [], sansCommande: 'fixture sans commande' }));
+  const r = lancer(join(BIN, 'verifier-plan.mjs'), ['P9', ...(extension ? ['--extension'] : []), '--json'], cwd);
+  return { code: r.code, ...JSON.parse(r.sortie) };
+}
+const ecart5 = (v) => v.erreurs.filter((e) => e.controle === 5);
+const avertVH = (v) => v.avertissements.filter((a) => /validation-humaine/.test(a));
+const canonNova = (t) => t.replace(LIGNE_NOVA, LIGNE_NOVA_CANONIQUE);
+
+cas('P23/T1 (a) plan neuf, forme canonique dans le gras → écart n°5, code non nul, motif « Maquettes à trancher », aucun écart hors du gras', () => {
+  const v = verifierP23(planVH('workflow-p23-a-', 'moteur-vh-nova', [], canonNova), false);
+  if (v.code === 0 || ecart5(v).length !== 1) return `un écart n°5 attendu, reçu ${JSON.stringify(v)}`;
+  if (!/^vague 1 : `validation-humaine` ne s'écrit plus/.test(ecart5(v)[0].motif) || !ecart5(v)[0].motif.includes('« Maquettes à trancher »')) return `motif inattendu: ${ecart5(v)[0].motif}`;
+  if (ecartHorsGras(v).length > 0) return `aucun écart « hors du gras » attendu, reçu ${JSON.stringify(v.erreurs)}`;
+  return null;
+});
+
+cas('P23/T1 (b) plan neuf, mot après les deux-points → écart n°5 ET écart « hors du gras »', () => {
+  const v = verifierP23(planVH('workflow-p23-b-', 'moteur-vh-nova', []), false);
+  if (v.code === 0 || ecart5(v).length !== 1 || ecartHorsGras(v).length !== 1) return `écarts n°5 et hors du gras attendus, reçu ${JSON.stringify(v)}`;
+  return null;
+});
+
+cas('P23/T1 (c) --extension, vague non terminée → avertissement (« Vague 1 : »), RAS, code 0', () => {
+  const v = verifierP23(planVH('workflow-p23-c-', 'moteur-vh-nova', [], canonNova), true);
+  if (v.code !== 0 || v.resultat !== 'RAS' || v.erreurs.length > 0) return `RAS code 0 attendu, reçu ${JSON.stringify(v)}`;
+  if (avertVH(v).length !== 1 || !/^Vague 1 : `validation-humaine` ne s'écrit plus/.test(avertVH(v)[0])) return `un avertissement « Vague 1 : » attendu, reçu ${JSON.stringify(v.avertissements)}`;
+  return null;
+});
+
+cas('P23/T1 (d) --extension, vague entièrement terminée (· validée comprise) → ni écart ni avertissement', () => {
+  const cochees = (t) => t.replace(/^(\| \[S[12]\].*)\| \[ \] \|$/gm, '$1| [x] 2026-12-15 |');
+  for (const [nom, tr] of [['canonique', (t) => cochees(canonNova(t))], ['validée', (t) => cochees(canonNova(t)).replace('validation-humaine**', 'validation-humaine · validée**')]]) {
+    const cwd = planVH('workflow-p23-d-', 'moteur-vh-nova', [], tr);
+    if (!/\| \[x\] 2026/.test(indexDe(cwd))) return `fixture : S1 et S2 devaient être cochées (${nom})`;
+    const v = verifierP23(cwd, true);
+    if (v.code !== 0 || v.erreurs.length > 0 || avertVH(v).length > 0) return `${nom} : ni écart ni avertissement attendu, reçu ${JSON.stringify(v)}`;
+  }
+  return null;
+});
+
+cas('P23/T1 (e) témoin : même index sans le mot → RAS, aucun avertissement (plan neuf)', () => {
+  const v = verifierP23(planVH('workflow-p23-e-', 'moteur-vh-nova', [], (t) => t.replace(' — validation-humaine.', '.')), false);
+  if (v.code !== 0 || v.resultat !== 'RAS' || avertVH(v).length > 0) return `RAS sans avertissement attendu, reçu ${JSON.stringify(v)}`;
+  return null;
+});
+
+cas('P23/T1 (f) reprise-manuelle seul → RAS (plan neuf)', () => {
+  const v = verifierP23(planVH('workflow-p23-f-', 'moteur-vh-nova', [], (t) => t.replace(LIGNE_NOVA, LIGNE_NOVA_CANONIQUE.replace('validation-humaine', 'reprise-manuelle'))), false);
+  if (v.code !== 0 || v.resultat !== 'RAS' || ecart5(v).length > 0) return `RAS attendu, reçu ${JSON.stringify(v)}`;
+  return null;
+});
+
 // ── P21/S1/T2 : identifiants de tâche `T-063` ──────────────────────────────────────────────────────
 
 const REFS_NOVA_P18_S2 = ['S1/T-247', 'S1/T-197', 'S1/T-063']; // l'ordre réel des commits de nova P18/S2
