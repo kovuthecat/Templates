@@ -1,5 +1,19 @@
 # MIGRATION.md — remplacé par la skill `/migrer-projet`
 
+## Vers 0.71.0
+
+Synchroniser via `/maj-workflow`, puis lire ce qui suit.
+
+- **Rien à faire après `/maj-workflow`** : un nouveau plan ne porte plus `validation-humaine`, et la
+  maquette se tranche pendant `/nouveau-plan`.
+- **Les plans déjà écrits gardent leurs arrêts.** Une vague marquée `validation-humaine` dans
+  `plans/P<n>/index.md` s'arrête encore entre deux vagues. Pour en lever un : retirer `validation-humaine`
+  de la ligne de la vague dans `plans/P<n>/index.md`, committer, puis relancer `/orchestrer-plan P<n>`.
+- **Étendre un plan ancien qui porte le mot** : `verifier-plan --extension` avertit sans refuser.
+- **Une session ne s'arrête plus sur un jugement d'aspect.** À la fin d'un plan, lire `VALIDATION.md` :
+  les lignes « choix pris sans toi » sont les choix d'aspect que la session a pris seule. Si l'un d'eux
+  ne convient pas, c'est une reprise après coup.
+
 ## Vers 0.70.0
 
 Synchroniser via `/maj-workflow`, puis lire ce qui suit.
