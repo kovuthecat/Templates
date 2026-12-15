@@ -116,6 +116,19 @@ décision → corriger la synthèse, **revérifier la seule correction**. `À V�
 recherche, sonde ou protocole de preuve — jamais une question pour un fait accessible. « Choix non
 résolus » non vide → **question** (`WORKFLOW.md` §9c), cette liste pour options. Une passe.
 
+## Étape 1ter — Maquettes à trancher (conditionnel)
+
+*Déclencheur* : le plan contient un choix d'aspect, de disposition ou de variante **qui décide de ce
+qu'une session construit**, et `DESIGN_SPEC.md` (« Maquette — retour ») ne le tranche pas déjà. Sinon,
+sauter l'étape sans le dire. Juger le résultat une fois construit n'en est pas un (N2, consigné, n'arrête rien).
+
+*Geste* : sortir du Plan Mode pour cette seule écriture ; maquette selon `CLAUDE-BASE.md` § Maquettes ;
+**attendre les choix collés par l'utilisateur** — le seul jugement humain du plan, il a lieu ici. Écrire
+lien et choix retenus dans `DESIGN_SPEC.md` « Maquette — retour » (sans ce fichier :
+`docs/decisions/<date>-<slug>.md`) ; les `S<k>.md` concernés le citent en « Référence ». Le dessin HTML
+peut se déléguer à un agent `general-purpose` (`model: "sonnet"`, notification attendue) ; publication,
+question et écriture du choix restent au cadreur.
+
 ## Étape 2 — Découper en sessions (règle de coût)
 
 Un démarrage froid a un prix fixe (prompt système + `CLAUDE.md` + lectures) ; enchaîner dans une
@@ -126,10 +139,9 @@ paient un seul démarrage à froid pour toutes — c'est le critère premier. Re
 dans une même session si TOUT est vrai :
 
 - lectures/fichiers largement partagés **ou** tâches courtes (`low`) ;
-- aucune validation humaine requise entre elles ;
 - le lot reste raisonnable (~3-5 tâches courtes, ou 2 moyennes liées).
 
-**Séparer** dès qu'un de ces critères tombe, ou qu'une validation humaine (N2) s'intercale. Changement
+**Séparer** dès qu'un de ces critères tombe. Changement
 de modèle ou d'effort, tâche `high`/`xhigh` : des **indices**, pas des règles absolues.
 
 La colonne « Zone modifiée » : y mettre les répertoires/fichiers réellement touchés, pas des
@@ -168,20 +180,11 @@ bonnes. Même exigence pour le *Pourquoi maintenant* d'une vague : il justifie l
 contenu — « sans ça, S4 travaillerait sur une structure de données qui va changer » plutôt que
 « prérequis ».
 
-**Deux mots-clés sur la ligne d'une vague déclarent une exception à l'exécution normale** :
-`validation-humaine` (la vague arrête l'orchestrateur une fois collectée, même si tout est `PASS`) et
-`reprise-manuelle` (un `FAIL` de cette vague n'a droit ni à la reprise ni à l'enquête automatiques :
-à déclarer quand un échec doit passer par un humain d'emblée, état coûteux à annuler, zone sensible).
-Le N1 d'écran se joue dans la session (sous-agent compris) ; aucune session ne demande un clic pour
-se lancer.
-
-**`validation-humaine` a un seul critère : le `PASS` lui-même demande ton jugement** — une ligne
-`N2 humain` non vide dans une session de la vague, dont la réponse décide s'il faut lancer la
-suivante. Ce ne sont **pas** des raisons : une mesure au critère mécanique (son `FAIL` arrête déjà
-le plan), une vague « qui protège la suivante », une ressource rare déjà budgétée, un geste humain
-préalable (il se vérifie en premier geste de la session, `references/squelette-session.md` « Si
-bloqué »). Un arrêt sur `PASS` sans jugement à rendre ne coûte qu'une interruption. L'ancien mot
-`gate` sur une ligne de vague ne s'écrit plus : `/orchestrer-plan` l'ignore.
+**Un seul mot-clé sur la ligne d'une vague : `reprise-manuelle`** (un `FAIL` de cette vague n'a droit ni à
+la reprise ni à l'enquête automatiques : à déclarer quand un échec doit passer par un humain d'emblée,
+état coûteux à annuler, zone sensible). `validation-humaine` ne s'écrit plus — `verifier-plan.mjs` le
+refuse (écart n°5), comme `gate` avant lui — et aucune vague ne s'arrête sur un `PASS`. Le N1 d'écran se
+joue dans la session (sous-agent compris) ; aucune session ne demande un clic pour se lancer.
 
 **Vagues orchestrées** : toute vague s'exécute via `/orchestrer-plan`. Un `FAIL` déclenche par défaut
 la remédiation (budget `WORKFLOW.md` §9c). Colonne **Env.** : toujours `—` (plans anciens :
@@ -221,7 +224,8 @@ premier `S<k>.md`, et le suivre champ par champ. Les règles qui décident de ce
 - **Toute décision de `docs/decisions/` en jeu s'écrit sous sa forme opérationnelle** : la mécanique à
   employer (« passe par le script X »), jamais seulement l'interdit de contenu.
 - **N1 ≠ N2** : ce qu'un navigateur peut constater (erreur console, texte absent, 404, débordement)
-  est N1 et ne va **jamais** dans `VALIDATION.md`. N2 = uniquement le jugement humain.
+  est N1 et ne va **jamais** dans `VALIDATION.md`. N2 = uniquement le jugement humain sur le résultat,
+  consigné, qui **n'arrête ni la session ni le plan**.
 
 ## Étape 4b — Faire vérifier la découpe (jamais par soi-même)
 
@@ -238,7 +242,7 @@ en lui donnant `P<n>`, en mode extension les sessions ajoutées, et la sortie du
 > Vérifie `plans/P<n>/` — contrôles sémantiques restants. Sortie de verifier-plan : RAS. Sortie de brief-a-jour : <sortie>
 
 Le script a vérifié chemins, collisions et dépendances ; l'agent juge la pertinence des validations,
-les justifications d'exception et les arrêts humains. Une seule passe, par un autre que le cadreur :
+les justifications d'exception. Une seule passe, par un autre que le cadreur :
 une découpe fausse ne se voit pas de l'intérieur.
 
 Chaque écart rendu se corrige **ici**, avant l'Étape 6, ou se justifie en une ligne dans le
@@ -253,7 +257,8 @@ extension, les seules tâches ajoutées). L'avancement se lit dans l'`index.md`.
 
 ## Étape 6 — Committer et pousser le plan
 
-Staging explicite du dossier `plans/P<n>/` et de `TASKS.md`, un commit
+Staging explicite du dossier `plans/P<n>/` et de `TASKS.md` (plus `design/maquettes/` et `DESIGN_SPEC.md`
+si l'Étape 1ter a tourné), un commit
 (`plan(P<n>): <objectif en une ligne>`), puis **`git push` sur `main`**, cloud compris (`WORKFLOW.md`
 §4b) : chaque session part d'une conversation neuve, souvent d'une autre machine — un `index.md` resté
 local n'y existe pas. Le plan se rédige et se pousse **sur `main`, depuis le dossier principal**, jamais

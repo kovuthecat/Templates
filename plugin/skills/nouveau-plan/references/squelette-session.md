@@ -81,22 +81,22 @@ règles qui gouvernent ce qu'on y met sont restées dans le corps de la skill ; 
   commande (`verifier-plan.mjs` l'accepte alors)
 - **Tests** : <créés/mis à jour : fichiers, cas couverts> — ou « — » justifié en 1 ligne
 - **N1 visuel auto** : <écran/parcours à vérifier au navigateur in-app, ou `—`> → `/verif-visuelle`
-- **N2 humain (jugement esthétique/UX)** : <checklist ou `—`> → à consigner dans `VALIDATION.md`
+- **N2 humain (jugement esthétique/UX)** : <checklist ou `—`> → à consigner dans `VALIDATION.md` ; n'arrête pas la session
 - **Anti-raccourci** : <ce qui ressemblerait à un PASS sans en être un, ou `—`>
 
 ### Si bloqué
-Quatre critères d'arrêt, liste fermée (`WORKFLOW.md` §1) — le reste se corrige et se rapporte après,
+Trois critères d'arrêt, liste fermée (`WORKFLOW.md` §1) — le reste se corrige et se rapporte après,
 ce n'est pas un STOP :
 1. un geste **irréversible** ;
 2. un **contrat public / schéma / dépendance** à changer ;
-3. l'**objectif** du plan qui bouge ;
-4. un **jugement N2** (esthétique/UX/produit) restant à rendre.
+3. l'**objectif** du plan qui bouge.
 
-<préciser ici le choix propre à cette tâche s'il en existe un parmi ces quatre — jamais « ce qui
+Un choix d'aspect rencontré en route n'en est pas un : suivre `DESIGN_SPEC.md` et la maquette, sinon
+l'option la plus sobre, consignée dans `VALIDATION.md` (« choix pris sans toi : … »), et continuer.
+<préciser ici le choix propre à cette tâche s'il en existe un parmi ces trois — jamais « ce qui
  pourrait casser ». Jamais « ne corrige pas ici » : un défaut mesuré et petit relève du correctif
- localisé (`WORKFLOW.md` §9a). Un geste humain préalable (quitter une application, installer un
- outil) se vérifie en premier geste de la session — absent → `FAIL` environnement ; il ne justifie
- aucun arrêt de l'orchestrateur.>
+ localisé (`WORKFLOW.md` §9a). Un geste humain préalable (quitter une application, installer un outil)
+ se vérifie en premier geste — absent → `FAIL` environnement ; aucun arrêt de l'orchestrateur.>
 
 ### Message de commit (appliqué par la session elle-même)
 <!-- Seul endroit où vit ce message : la colonne « Message de commit » n'existe plus dans l'index. -->

@@ -21,14 +21,12 @@ constates que des écarts **falsifiables** entre ce que le plan déclare et ce q
 ## Contrôles restants
 
 Le parent fournit `Sortie de verifier-plan : RAS` : sinon demander ce contrôle avant de conclure.
-Le script contrôle les points 1, 4, 7 et 12 (chemins, dépendances, champs, settings).
+Le script contrôle les points 1, 4, 5, 7 et 12 (chemins, dépendances, `validation-humaine`, champs, settings).
 Ne pas répéter ces lectures. Un format rejeté par le script se normalise, jamais un RAS inventé.
 
 3. **Validation pertinente** — les commandes et résultats attendus prouvent-ils l'objectif ?
 Un test absent doit être justifié ; le script vérifie la présence, pas la pertinence.
-5. **Arrêts sans jugement** — une ligne de vague portant `gate` (mot retiré) est un écart. Une vague
-   `validation-humaine` dont **aucune** session n'a de ligne `N2 humain` autre que `—` est un écart :
-   rien à juger, l'arrêt sur `PASS` n'est qu'une interruption.
+5. **`gate`** — une ligne de vague portant `gate` (mot retiré) est un écart (`validation-humaine` : le script).
 6. **Correctif localisé éteint sans raison** — un `S<k>.md` dont « Hors périmètre » ou « Si bloqué »
    dit de ne pas corriger (« ne corrige pas ici », « rends un FAIL ») : écart, le correctif localisé
    de `WORKFLOW.md` §9a s'applique de toute façon et la consigne induit l'exécutant en erreur. Un
@@ -36,6 +34,8 @@ Un test absent doit être justifié ; le script vérifie la présence, pas la pe
 8. **`Latitude` restreinte sans raison écrite** — le bandeau d'un `S<k>.md` qui restreint la
    `Latitude` par rapport au défaut (« moyens libres ; objectif, contrats publics et zone du plan
    fixes ») sans justification en une ligne à l'appui : écart.
+9. **Accord humain attendu sur l'aspect** — une étape ou un « Si bloqué » de `S<k>.md` qui fait attendre
+   un accord humain (« faire valider », « attendre l'accord ») est un écart ; `gate` reste un écart.
 10. **Session `exploration` sans branche, budget ou réponse négative** — une session dont le bandeau
     porte `Régime : ouvert` sans branche jetable **nommée et poussée** (jamais `main`), sans budget
     écrit (tours ou temps), ou dont rien n'énonce ce qui compterait comme **réponse négative** :
