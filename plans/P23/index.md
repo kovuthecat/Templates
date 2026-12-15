@@ -2,6 +2,7 @@
 
 Workflow : v0.70.0
 Preuve N0 : requise
+Clos : 2026-12-15
 Parallèle : non
 
 ## Objectif d'ensemble
