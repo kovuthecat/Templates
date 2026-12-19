@@ -4456,6 +4456,33 @@ cas('T11 --valider-vague : `· validée` dans l\'en-tête de la vague, commit `v
 
 // ── Rapport d'échec et question consommés ─────────────────────────────────────────────────────────
 
+cas("0.72.0 rapport d'échec commité APRÈS la coche (N0 rouge rejoué après la collecte) → conservé, la session repasse en échec et se reprend (nova-os, atelier-crochet, S&C)", () => {
+  const { cwd } = planAppliquer('workflow-pa-app-echec-apres-coche-', {
+    taches: ['S1/T1', 'S1/T2'],
+    transformer: (t) => t.replace(/(\| \[S1\][^\n]*)\| \[ \] \|/, '$1| [x] 2026-12-14 |'),
+  });
+  ecrireEchec(cwd, 'S1', ['Nature : exécution', 'Tentatives : reprise=0 enquete=0', 'Blocage : N0 rouge — typecheck']);
+  commitTout(cwd, 'S1 : N0 rouge après collecte');
+  const r = appliquerJson(cwd);
+  if (!existsSync(join(cwd, 'plans', 'P9', 'S1.echec.md'))) return `le rapport réclamé par valider-n0 ne doit pas être supprimé : ${JSON.stringify(r.appliques)} · ${gitSortie(cwd, 'log', '--format=%s')}`;
+  if (gitSortie(cwd, 'log', '--format=%s').split('\n').some((l) => /obsolète/.test(l))) return 'aucun commit « obsolète » attendu';
+  if (r.action?.action !== 'reprendre' || r.action.session !== 'S1') return `reprendre S1 attendu, reçu: ${r.sortie}`;
+  return null;
+});
+
+cas("0.72.0 repère de tâche porté par le seul commit du rapport d'échec → la tâche n'est pas faite, la session n'est pas cochée (S&C P5/S16)", () => {
+  const { cwd } = planAppliquer('workflow-pa-app-rapport-seul-', { taches: ['S1/T1'] });
+  ecrireEchec(cwd, 'S1', ['Nature : environnement', 'Tentatives : reprise=0 enquete=0', 'Blocage : précondition absente']);
+  git(cwd, 'add', '--', 'plans/P9/S1.echec.md');
+  git(cwd, 'commit', '-q', '-m', 'S1 échec\n\nPlan: P9/S1/T2');
+  git(cwd, 'rm', '-q', '--', 'plans/P9/S1.echec.md');
+  git(cwd, 'commit', '-q', '-m', 'S1 relançable');
+  const r = appliquerJson(cwd);
+  if (/^\| \[S1\][^\n]*\[x\]/.test(ligneIndex(cwd, 'S1') ?? '')) return `S1 ne doit pas être cochée : ${ligneIndex(cwd, 'S1')}`;
+  if (r.action?.action !== 'lancer' || !r.action.sessions?.some((x) => x.session === 'S1')) return `S1 à relancer attendue, reçu: ${r.sortie}`;
+  return null;
+});
+
 cas('T11 geste rapport résolu : `.echec.md` commité puis tâches commitées depuis → supprimé PAR UN COMMIT, puis coche ; témoin : lecture seule rend reprendre', () => {
   const { cwd } = planAppliquer('workflow-pa-app-echec-resolu-');
   ecrireEchec(cwd, 'S1', ['Nature : exécution', 'Tentatives : reprise=1 enquete=0', 'Blocage : x']);
@@ -4499,11 +4526,12 @@ cas('T11 rapport d\'échec NON résolu : réécrit après les tâches (non commi
 
 cas("T11 geste rapport obsolète : session COCHÉE ([x] ou [x]!) dont le rapport d'échec est resté, propre et commité → supprimé par un commit ; un rapport de session non cochée reste", () => {
   for (const statut of ['[x] 2026-10-15', '[x]!']) {
-    const { cwd } = planAppliquer('workflow-pa-app-echec-obsolete-', {
-      taches: ['S1/T1', 'S1/T2'],
-      transformer: (t) => t.replace(/(\| \[S1\][^\n]*)\| \[ \] \|/, `$1| ${statut} |`),
-    });
+    // Ordre réel : le rapport d'abord, la coche ensuite (l'utilisateur accepte la session malgré l'échec).
+    const { cwd } = planAppliquer('workflow-pa-app-echec-obsolete-', { taches: ['S1/T1', 'S1/T2'] });
     ecrireEchec(cwd, 'S1', ['Nature : prémisse', 'Tentatives : reprise=0 enquete=2', 'Blocage : accepté sans la preuve zéro-refus']);
+    commitTout(cwd, 'S1 en échec');
+    const idx = join(cwd, 'plans', 'P9', 'index.md');
+    writeFileSync(idx, readFileSync(idx, 'utf8').replace(/\r\n/g, '\n').replace(/(\| \[S1\][^\n]*)\| \[ \] \|/, `$1| ${statut} |`));
     commitTout(cwd, 'S1 acceptée malgré son rapport');
     const avant = gitSortie(cwd, 'rev-parse', 'HEAD');
     const r = appliquerJson(cwd);
@@ -5242,6 +5270,22 @@ cas('P21/T15 lire-index : `Parallèle : oui` → parallele vrai ; `non`, absente
 });
 
 // ── T15 : décision de lancer en parallèle ─────────────────────────────────────────────────────────
+
+cas('0.72.0 Parallèle : oui, une fiche au bandeau `Environnement : Desktop (navigateur requis)` → vague en série, motif nommé ; copie isolée recalée sur la tête au premier geste (nova-os, robots-compagnons, MYO, ETP interactif)', () => {
+  const cwd = planParallele('workflow-par-env-');
+  const tete = gitSortie(cwd, 'rev-parse', 'HEAD');
+  const t = lancerJson(['P9', '--json'], cwd);
+  const prompt = t.action?.sessions?.[0]?.prompt ?? '';
+  if (t.action?.parallele !== true || !prompt.includes(`git merge --ff-only ${tete}`)) return `prompt de copie recalé sur ${tete} attendu :\n${prompt}`;
+  if (!prompt.includes('arrête tout serveur que tu as lancé depuis la copie')) return `consigne d'arrêt des serveurs attendue :\n${prompt}`;
+  const fiche = join(cwd, 'plans', 'P9', 'S2.md');
+  writeFileSync(fiche, `# S2\n\nModèle : Haiku · Effort : low\nEnvironnement : Desktop (navigateur requis)\n${existsSync(fiche) ? readFileSync(fiche, 'utf8') : ''}`);
+  commitTout(cwd, 'S2 exige le navigateur');
+  const { action, sortie } = lancerJson(['P9', '--json'], cwd);
+  if (action?.action !== 'lancer' || action.parallele !== false) return `lancer en série attendu, reçu ${sortie}`;
+  if (!/S2 \(« Desktop \(navigateur requis\) »\)/.test(action.motifSerie ?? '')) return `motif nommant S2 attendu, reçu ${action.motifSerie}`;
+  return null;
+});
 
 cas('P21/T15 Parallèle : oui, vague de trois sessions disjointes → UN lancer à trois appels, chacun `isolation: "worktree"` avec son prompt de copie', () => {
   const cwd = planParallele('workflow-par-trois-');
@@ -5989,7 +6033,7 @@ cas('P22/T5 deux plans, deux dossiers (vrais worktrees) : P1 sale dans le princi
   if (l1.action.motifSerie !== "copie de plan : les sessions d'une vague y tournent une à la fois") return `motif : ${l1.action.motifSerie}`;
   if (l1.action.sessions[0].agent?.isolation || l1.action.sessions[0].prompt) return 'une session en série n\'a ni isolation ni prompt de copie';
   if (!l1.action.texte.includes("   En série (plan `Parallèle : oui`) : copie de plan : les sessions d'une vague y tournent une à la fois.")) return `annonce : ${l1.action.texte}`;
-  if (l1.action.suiviCommun?.decision !== 'reporter' || !l1.action.texte.includes('   Suivi commun reporté (copie de plan (branche plan/P2) : le suivi commun s\'écrit à la clôture du plan, sur main) : les sessions n\'écrivent ni `TASKS.md`, ni `STATUS.md`, ni `VALIDATION.md`, ni `PROJECT_BRIEF.md`, ni version, ni `CHANGELOG.md` — ils s\'écrivent à la clôture du plan ; l\'index du plan et chaque `S<k>.md` s\'écrivent normalement.')) return `consigne de suivi reporté attendue :\n${l1.action.texte}`;
+  if (l1.action.suiviCommun?.decision !== 'reporter' || !l1.action.texte.includes('   Suivi commun reporté (copie de plan (branche plan/P2) : le suivi commun s\'écrit à la clôture du plan, sur main) : les sessions n\'écrivent ni `TASKS.md`, ni `STATUS.md`, ni `VALIDATION.md`, ni `ROADMAP.md`, ni `PROJECT_BRIEF.md`, ni version, ni `CHANGELOG.md` — ils s\'écrivent à la clôture du plan ; l\'index du plan et chaque `S<k>.md` s\'écrivent normalement.')) return `consigne de suivi reporté attendue :\n${l1.action.texte}`;
   if (existsSync(join(copie, '.claude', 'vague-en-cours.json'))) return 'jamais de fichier de vague dans une copie de plan';
   if (lireRegistre(copie)?.map((e) => e.plan).join() !== 'P2') return `registre de la copie : P2 attendu : ${JSON.stringify(lireRegistre(copie))}`;
   const inscr = lancer(PROCHAINE_ACTION, ['P2', '--appliquer', '--lancee', 'S1', '--agent', 'a1'], copie);
@@ -6042,7 +6086,7 @@ cas('P22/T5 `--suivi-commun` : `reporter` dans le principal et dans la copie, `e
   const l = pa(par, 'P9');
   if (l.action?.action !== 'lancer' || l.action.parallele !== true) return `lancer parallèle attendu : ${l.sortie}`;
   for (const s of l.action.sessions) {
-    if (!s.prompt.includes("n'écris ni `TASKS.md`, ni `STATUS.md`, ni `VALIDATION.md`, ni `PROJECT_BRIEF.md`, ni version, ni `CHANGELOG.md` — ils s'écrivent à la clôture du plan.")) return `prompt de ${s.session} sans consigne :\n${s.prompt}`;
+    if (!s.prompt.includes("n'écris ni `TASKS.md`, ni `STATUS.md`, ni `VALIDATION.md`, ni `ROADMAP.md`, ni `PROJECT_BRIEF.md`, ni version, ni `CHANGELOG.md` — ils s'écrivent à la clôture du plan.")) return `prompt de ${s.session} sans consigne :\n${s.prompt}`;
   }
   const temoin = pa(planParallele('workflow-p22s3-suivi-temoin-'), 'P9');
   if (temoin.action.sessions.some((s) => /Suivi commun/.test(s.prompt)) || 'suiviCommun' in temoin.action) return 'sans copie de plan : ni consigne ni champ';
@@ -6165,7 +6209,7 @@ cas('P22/T8 (a) deux plans : P2 se clôt dans sa copie (main fusionnée, N0 sur 
   if (teteDistante(bare, 'main') !== mainAvant) return 'main ne bouge pas avant --cloture-faite';
   if (teteDistante(bare, 'plan/P2') !== gitSortie(copie, 'rev-parse', 'HEAD')) return 'la branche du plan, fusion comprise, est poussée vers origin/plan/P2';
   for (const m of [
-    "   - suivi commun : c'est ici, et ici seulement, qu'il s'écrit (copie de plan : `main` vient d'y être fusionnée, le push de la clôture l'avance) — `STATUS.md`, `VALIDATION.md`, cases du brief, lignes de `TASKS.md` du plan purgées ; dans le dépôt source, version et `CHANGELOG.md` si le plan publie",
+    "   - suivi commun : c'est ici, et ici seulement, qu'il s'écrit (copie de plan : `main` vient d'y être fusionnée, le push de la clôture l'avance) — `STATUS.md`, `VALIDATION.md`, `ROADMAP.md`, lignes de `TASKS.md` du plan purgées ; dans le dépôt source, version et `CHANGELOG.md` si le plan publie",
     'pousse le même commit vers `main` et vers plan/P2 (point 7) et rend le rapport final.',
   ]) if (!c1.action.texte.includes(m)) return `texte de cloturer sans « ${m} » :\n${c1.action.texte}`;
   // P1, dans le dossier principal : un commit de tâche et sa preuve, NON poussés.

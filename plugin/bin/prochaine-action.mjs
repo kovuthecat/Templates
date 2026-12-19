@@ -29,7 +29,7 @@
 //   node plugin/bin/prochaine-action.mjs --suivi-commun [--json] → geste autonome, lecture seule (P22/S3/T5) :
 //        `ecrire` ou `reporter` (+ motif). `reporter` sur une branche `plan/P<n>`, et dans tout dossier du dépôt tant
 //        qu'une copie de plan existe (`git worktree list`) : `TASKS.md`, `STATUS.md`, `VALIDATION.md`,
-//        `PROJECT_BRIEF.md`, version et `CHANGELOG.md` s'écrivent à la clôture de chaque plan. La consigne part aussi
+//        `ROADMAP.md`, `PROJECT_BRIEF.md`, version et `CHANGELOG.md` s'écrivent à la clôture de chaque plan. La consigne part aussi
 //        dans l'annonce de `lancer` (champ `suiviCommun`) et dans le prompt d'une session de vague parallèle.
 //
 // PLANS EN PARALLÈLE (P22/S3) — une copie par plan, dossier frère `<parent>/<nom du dossier>-P<n>`, branche `plan/P<n>` :
@@ -307,7 +307,13 @@ function arbreTrackedSale() {
   for (let i = 0; i < entrees.length; i++) {
     const e = entrees[i];
     if (e[0] === 'R' || e[0] === 'C') i++; // renommage/copie : le champ suivant est le chemin d'origine
-    if (e.slice(3) !== JOURNAL_MODELES) return true;
+    const chemin = e.slice(3);
+    if (chemin === JOURNAL_MODELES) continue;
+    // Un fichier dont la seule différence est la fin de ligne (CRLF réécrit par les tests de N0, snapshot vitest
+    // sous Windows — ETP interactif P18, 2026-12-18 : quatre blocages du push) n'a rien à perdre : `--autostash`
+    // le met de côté et le rend.
+    if (e[0] !== 'D' && e[1] !== 'D' && gitBrut('diff', '--quiet', '--ignore-cr-at-eol', 'HEAD', '--', chemin) !== null) continue;
+    return true;
   }
   return false;
 }
@@ -406,8 +412,23 @@ function verifierHistoriqueComplet() {
   };
 }
 
+/** Messages des commits de `args` (plage git), sauf ceux qui ne touchent QUE des rapports de session
+ * (`.echec.md`, `.question.md`, `.revue.md`) : un rapport d'échec commité avec le repère de sa tâche
+ * n'est pas la tâche faite (S&C P5/S16, 2026-12-15 : session cochée sur le commit de son rapport ;
+ * atelier-crochet P3/S6, 2026-12-14 : « reprise réussie » sans travail). Un commit sans fichier (fusion,
+ * `--allow-empty` d'une tâche sans objet) compte toujours. */
+const RAPPORT_SEUL = /^plans\/P\d+\/S\d+\.(echec|question|revue)\.md$/;
+function messagesDeTravail(...args) {
+  const brut = git('log', ...args, '--format=%x1e%B%x1f', '--name-only') || '';
+  return brut.split('\x1e').filter(Boolean).map((r) => {
+    const [corps, liste = ''] = r.split('\x1f');
+    const fichiers = liste.split('\n').map((l) => l.trim()).filter(Boolean);
+    return fichiers.length > 0 && fichiers.every((f) => RAPPORT_SEUL.test(f)) ? '' : corps;
+  }).join('\n');
+}
+
 function refsCommitees() {
-  const messages = git('log', '--format=%B') || '';
+  const messages = messagesDeTravail();
   const refs = new Set();
   // Clé normalisée sur le numéro entier (`T-063` → `T63`), la même forme que celle de `assembler` (P21/S1/T2).
   for (const m of messages.matchAll(new RegExp(String.raw`Plan:\s*(P\d+)/(S\d+)/${MOTIF_TACHE}`, 'g'))) {
@@ -644,6 +665,17 @@ function lireQuestion(chemin, relatif) {
   };
 }
 
+/** Le rapport d'échec de `id`, commité APRÈS la coche de sa ligne d'index : N0 rouge rejoué par le moteur après la
+ * collecte (`valider-n0`, rapport écrit selon la table d'`/orchestrer-plan`). Il n'est pas obsolète : la session
+ * repasse en échec et se reprend (nova-os P6/S3 2026-11-26, atelier-crochet P3/S1 et S&C P5/S1 2026-12-14 : le
+ * moteur supprimait le rapport qu'il venait de réclamer, puis rendait le même `valider-n0`). Coche introuvable
+ * dans l'historique → `false` (règle d'avant : la coche l'emporte). */
+function echecApresCoche(relEchec, id) {
+  const echec = git('log', '-1', '--format=%H', '--', relEchec);
+  const coche = git('log', '-1', '--format=%H', `-G\\[${id}\\][(]${id}\\.md[)].*\\[x\\]`, '--', `plans/${plan}/index.md`);
+  return Boolean(echec && coche && echec !== coche && estContenu(coche, echec));
+}
+
 /** Une question dont la session a repris le travail : la réponse est écrite et committée, puis un commit de TÂCHE
  * (`Plan: P<n>/S<k>/T<m>`) suit le dernier commit qui a touché le fichier. La session n'attend plus — même si
  * le fichier est resté en place (aucun outil de suppression sous les autorisations d'un projet : pas de
@@ -653,7 +685,7 @@ function questionConsommee(relatif, id) {
   if (git('status', '--porcelain', '--', relatif)) return false;
   const dernier = git('log', '-1', '--format=%H', '--', relatif);
   if (!dernier) return false;
-  const depuis = git('log', `${dernier}..HEAD`, '--format=%B') ?? '';
+  const depuis = messagesDeTravail(`${dernier}..HEAD`);
   return new RegExp(String.raw`Plan:\s*${plan}/${id}/${MOTIF_TACHE}`).test(depuis);
 }
 
@@ -1055,6 +1087,10 @@ function ecrireVagueEnCours(v) {
   }
   mkdirSync(dirname(FICHIER_VAGUE), { recursive: true });
   writeFileSync(FICHIER_VAGUE, JSON.stringify(v, null, 2) + '\n');
+  // Non suivi et non ignoré, il rendait l'arbre sale et périmait les preuves N0 pendant toute la vague (nova-os
+  // P10/S3 2026-11-27, atelier-cao P5/S2 2026-12-18) : exclu comme le registre des plans, ainsi que les copies.
+  exclureRegistre(FICHIER_VAGUE_REL);
+  exclureRegistre('.claude/worktrees/');
 }
 
 /** La vague en vol de CE plan (un fichier écrit pour un autre plan ne le concerne pas). */
@@ -1095,6 +1131,14 @@ function motifSerie(sortie, aLancer) {
     const racine = (racineDepot() ?? RACINE).replaceAll('\\', '/');
     return `le \`.git\` de ce dépôt est un fichier (dossier Git déplacé) : l'outil Agent refuse d'y ouvrir une copie isolée — lance \`node ${dirname(cheminScript())}/rapatrier-git.mjs --appliquer ${racine}\`, puis relance le moteur`;
   }
+  // Une fiche qui exige un environnement (bandeau `Environnement :` autre que `indifférent`, ou colonne `Env.` de
+  // l'index renseignée) ne part pas dans une copie isolée : la copie n'a ni ce qui vit hors git (`*.local.conf`,
+  // `.env.local`), ni un `preview_start` qui serve SON code, ni toujours l'outil Artifact (nova-os P27/S6, P28/S6,
+  // P31/S6, P23/S1 ; robots-compagnons P3/S2 ; MYO P41/S1 — 2026-11-26 → 12-09).
+  const exigeantes = aLancer.map((s) => ({ id: s.session, env: environnementExige(s) })).filter((x) => x.env);
+  if (exigeantes.length > 0) {
+    return `${exigeantes.map((x) => `${x.id} (« ${x.env} »)`).join(', ')} : environnement exigé par la fiche — une copie isolée n'a ni les fichiers hors git, ni un aperçu de son propre code, ni toujours l'outil Artifact`;
+  }
   const serie = aLancer.filter((s) => sortie.vagueEnCours?.serie.includes(s.session)).map((s) => s.session);
   if (serie.length > 0) return `${serie.join(', ')} relancée${serie.length > 1 ? 's' : ''} en série après un conflit de fusion`;
   const recoupes = recoupementsDeZones(aLancer);
@@ -1104,13 +1148,33 @@ function motifSerie(sortie, aLancer) {
   return null;
 }
 
+/** L'environnement qu'exige une session, ou `null` : colonne `Env.` de l'index autre que `—`, ou ligne
+ * `Environnement :` du bandeau de `S<k>.md` autre que `indifférent` / `—` / `aucun`. Fiche illisible → `null`. */
+function environnementExige(s) {
+  const vide = (v) => {
+    const t = (v ?? '').replace(/[*`_]/g, '').trim();
+    return t === '' || /^[—–-](\s|$)/.test(t) || /^(indiff[ée]rent|aucun|n\/a)/i.test(t);
+  };
+  if (!vide(s.env)) return s.env.trim();
+  let texte = '';
+  try { texte = readFileSync(join(dossierPlan, `${s.session}.md`), 'utf8'); } catch { return null; }
+  const m = /^\W*Environnement\W*:\s*(.+)$/im.exec(texte.split(/\r?\n/).slice(0, 15).join('\n'));
+  const v = m?.[1]?.replace(/[*`_]/g, '').trim();
+  return vide(v) ? null : v.slice(0, 80);
+}
+
 /** Le prompt d'une session lancée dans sa copie isolée : la même forme que le prompt de session de
  * l'orchestrateur, sauf ce qui tient à la copie — ni coche, ni `STATUS.md`, ni `TASKS.md`, ni push : c'est ce qui
  * évite les conflits de fusion sur les lignes voisines de l'index (sonde P21/S5 M2). */
 function promptSessionParallele(id, suivi = null) {
+  const tete = git('rev-parse', 'HEAD');
   return [
     `Lis ${cheminExecutant()} en entier avant ton premier geste : il porte les invariants de lancement.`,
     `Ouvre plans/${plan}/${id}.md et exécute-le. Tu travailles dans une copie isolée du dépôt (worktree, sur ta propre branche), ouverte pour toi : n'en ouvre pas d'autre, et committe sur cette branche — le moteur la fusionne dans \`main\` à la collecte.`,
+    // L'outil Agent ouvre parfois la copie depuis `origin/main` et non depuis la branche de l'orchestrateur : le plan
+    // et les sessions dont elle dépend y manquent (nova-os P26/S6 et S8, ETP interactif P14/S1 et S2, 2026-12-03 → 13).
+    ...(tete ? [`Premier geste, avant d'ouvrir la fiche : \`git merge-base --is-ancestor ${tete} HEAD\` ; en échec, \`git merge --ff-only ${tete}\` (ta copie est partie d'ailleurs que la branche du plan). L'avance rapide refusée → \`FAIL\`, nature \`environnement\`. Dépendances absentes de la copie (\`node_modules\`…) : installe-les par la commande du projet avant N0.`] : []),
+    "Avant ton `VERDICT:`, arrête tout serveur que tu as lancé depuis la copie (par son identifiant) : un serveur resté vivant empêche le retrait de la copie et la clôture du plan. Ce que tu laisses hors git (build, APK, témoin) disparaît avec la copie à la collecte : une question ne renvoie jamais le parent vers elle.",
     `Ne coche pas l'index (plans/${plan}/index.md), ne touche ni \`STATUS.md\` ni \`TASKS.md\` : le moteur le fait à la collecte. Ne pousse pas : le moteur pousse après la fusion.`,
     // Une copie de plan existe dans le dépôt (P22/S3/T5) : le suivi commun attend la clôture de chaque plan.
     ...(suivi?.decision === 'reporter' ? [consigneSuiviReporte(suivi.motif)] : []),
@@ -2206,13 +2270,13 @@ function texteSimple(action, sortie) {
         l.push(r.revues.length > 0 || r.bloquants.length > 0
           ? `   - point 4 : verser dans TASKS.md puis supprimer, dans le même commit, ${r.revues.length > 0 ? r.revues.join(', ') : 'aucune revue'} ; \`[x]!\` à repasser à \`[x]\` : ${r.bloquants.length > 0 ? r.bloquants.join(', ') : 'aucun'}`
           : '   - point 4 : aucune revue à trier, aucun `[x]!`');
-        l.push('   - point 6 : ranger le contexte (`PROJECT_BRIEF.md`, `TASKS.md`, `STATUS.md`, points N2 dans `VALIDATION.md`)');
+        l.push('   - point 6 : ranger le contexte (`ROADMAP.md` : items livrés cochés, `TASKS.md`, `STATUS.md`, points N2 dans `VALIDATION.md`)');
         if (r.sales.length > 0) l.push(`   - fichiers encore non commités (à rattacher à leur session, jamais balayés dans un commit fourre-tout) : ${r.sales.join(', ')}`);
         if (r.enVol?.length > 0) l.push(`   - vague parallèle non collectée : ${r.enVol.join(', ')} encore inscrite(s) dans ${FICHIER_VAGUE_REL} — la clôture est refusée tant qu'il en reste : collecter chacune (\`node ${cheminScript()} ${nomPlan} --appliquer --collecter S<k>\`)`);
         if (r.copies?.length > 0) l.push(`   - copies à retirer : ${r.copies.map((c) => `${c.chemin} (${c.motif})`).join(', ')} — la clôture est refusée tant qu'il en reste : \`node ${cheminScript()} --retirer-copies\``);
         // P22/S5/T8 : le suivi commun, reporté tant qu'une copie de plan existe, s'écrit à la clôture — et seulement là.
         if (action.suiviCommunMaintenant) {
-          l.push(`   - suivi commun : c'est ici, et ici seulement, qu'il s'écrit (${action.suiviCommunMaintenant}) — \`STATUS.md\`, \`VALIDATION.md\`, cases du brief, lignes de \`TASKS.md\` du plan purgées ; dans le dépôt source, version et \`CHANGELOG.md\` si le plan publie`);
+          l.push(`   - suivi commun : c'est ici, et ici seulement, qu'il s'écrit (${action.suiviCommunMaintenant}) — \`STATUS.md\`, \`VALIDATION.md\`, \`ROADMAP.md\`, lignes de \`TASKS.md\` du plan purgées ; dans le dépôt source, version et \`CHANGELOG.md\` si le plan publie`);
         }
         if (action.copieDePlan) {
           l.push(`   Puis rappeler :\`${action.rappel}\` — le moteur pose \`Clos : <date>\` (point 5), fusionne de nouveau \`main\` si elle a avancé (N0 sur le résultat), pousse le même commit vers \`main\` et vers ${action.copieDePlan.branche} (point 7) et rend le rapport final.`);
@@ -2358,8 +2422,10 @@ function assembler() {
     const cheminQuestion = join(dossierPlan, `${s.session}.question.md`);
     const inscription = vagueEnCours?.sessions[s.session];
     if (inscription) s.inscription = { agent: inscription.agent ?? null, branche: inscription.branche ?? null, conflit: inscription.conflit ?? null };
-    if (s.coche) {
+    if (s.coche && !(existsSync(cheminEchec) && echecApresCoche(`plans/${plan}/${s.session}.echec.md`, s.session))) {
       s.etat = 'faite';
+    } else if (s.coche) {
+      s.etat = 'echec';
     } else if (inscription) {
       s.etat = 'en-cours';
     } else if (existsSync(cheminQuestion) && !questionConsommee(`plans/${plan}/${s.session}.question.md`, s.session)) {
@@ -2640,7 +2706,7 @@ function gesteEtat(sortie) {
     // à la main) : la coche vient après l'échec, le rapport est obsolète — et un `.echec.md` encore présent fait
     // refuser la clôture (`fin-de-plan.md`, point 1). Propre et committé seulement : un rapport en cours
     // d'écriture n'est jamais supprimé. L'historique garde le rapport, et les compteurs de budget avec lui.
-    if (s.coche && existsSync(join(RACINE, relEchec)) && git('status', '--porcelain', '--', relEchec) === '' && git('log', '-1', '--format=%H', '--', relEchec)) {
+    if (s.coche && s.etat === 'faite' && existsSync(join(RACINE, relEchec)) && git('status', '--porcelain', '--', relEchec) === '' && git('log', '-1', '--format=%H', '--', relEchec)) {
       return {
         cle: `echec-obsolete:${id}`,
         faire: () => {
@@ -2841,7 +2907,9 @@ function retirerCopie(chemin, branche) {
     }
     tentee = true;
     // Deux `--force` : le second passe un verrou (l'outil Agent verrouille la copie de sa session).
-    try { gitStrict(['worktree', 'remove', '--force', '--force', chemin]); } catch (e) {
+    // `core.longpaths` : sous Windows, un `node_modules` profond faisait échouer le retrait (« Filename too long »,
+    // nova-os P21 2026-12-01, six copies restées).
+    try { gitStrict(['-c', 'core.longpaths=true', 'worktree', 'remove', '--force', '--force', chemin]); } catch (e) {
       if (!(e instanceof EchecEcriture)) throw e;
       raison = e.detail;
     }
@@ -2857,7 +2925,10 @@ function retirerCopie(chemin, branche) {
   }
   if (chemin) gitBrut('worktree', 'prune');
   const dossierRestant = chemin !== null && existsSync(chemin);
-  if (dossierRestant && tentee) lignes.push(`dossier ${nom} non vidé (${raison ?? 'cause inconnue'}) — repris au prochain passage`);
+  // EPERM/EBUSY sous Windows : un processus lancé depuis la copie (serveur de dev, `vite preview`) tient un fichier
+  // ouvert ; rien ne le reprendra seul (EBM-MSPv2 P30 et P31, 2026-12-15 et 12-18 : clôture refusée deux fois).
+  const tenu = /EPERM|EBUSY|Permission denied|being used|en cours d'utilisation/i.test(raison ?? '');
+  if (dossierRestant && tentee) lignes.push(`dossier ${nom} non vidé (${raison ?? 'cause inconnue'}) — ${tenu ? 'un processus lancé depuis la copie le tient sans doute (serveur de dev, `vite preview`) : l\'arrêter par son identifiant, puis relancer `--retirer-copies`' : 'repris au prochain passage'}`);
   else if (existait && !dossierRestant) lignes.push(etaitEnregistree ? `copie ${nom} retirée` : `dossier résiduel ${nom} retiré`);
   // La branche suit l'enregistrement, pas le dossier.
   if (branche && !enregistree()) {
@@ -3261,9 +3332,30 @@ function lancerN0(id) {
     if (git('ls-files', '--', rel) === rel) gitBrut('checkout', '--', rel);
     else rmSync(join(RACINE, rel), { force: true });
   }
-  const sortieN0 = `${r.stdout ?? ''}\n${r.stderr ?? ''}`.split('\n').map((l) => l.trim()).filter(Boolean).slice(0, 3).join(' · ');
+  // Les lignes en échec d'abord : les trois premières lignes seules taisaient la commande rouge quand elle venait
+  // en quatrième (nova-os P21/S7, 2026-12-01 : « typecheck → PASS · tests → PASS · build → PASS », `regles` absent).
+  const lignesN0 = `${r.stdout ?? ''}\n${r.stderr ?? ''}`.split('\n').map((l) => l.trim()).filter(Boolean);
+  const enEchec = lignesN0.filter((l) => /FAIL|^n0:/.test(l));
+  const sortieN0 = [...enEchec, ...lignesN0.filter((l) => !enEchec.includes(l))].slice(0, 4).join(' · ');
   const code = r.error ? `échec de lancement : ${r.error.message}` : r.status === null ? `interrompu (${r.signal ?? 'délai'})` : `code ${r.status}`;
-  return { vert: false, resume: `N0 rouge (${code})${sortieN0 ? ` — ${sortieN0}` : ''}` };
+  const deps = dependancesPerimees();
+  return { vert: false, resume: `N0 rouge (${code})${sortieN0 ? ` — ${sortieN0}` : ''}${deps ? ` — ${deps}` : ''}` };
+}
+
+/** Un verrou de dépendances commité après la dernière installation (dossier d'installation absent, ou plus ancien) :
+ * la phrase à ajouter au résumé de N0, ou `null`. Une fusion de collecte qui ajoute une dépendance laisse le dépôt
+ * principal sans elle, et N0 y rougit sur un défaut d'environnement (EBM-MSPv2 P30/S2, 2026-12-15). */
+function dependancesPerimees() {
+  const VERROUS = [['package-lock.json', 'node_modules', 'npm ci'], ['pnpm-lock.yaml', 'node_modules', 'pnpm install --frozen-lockfile'],
+    ['yarn.lock', 'node_modules', 'yarn install --frozen-lockfile'], ['uv.lock', '.venv', 'uv sync'], ['poetry.lock', '.venv', 'poetry install']];
+  for (const [verrou, dossier, commande] of VERROUS) {
+    if (!existsSync(join(RACINE, verrou))) continue;
+    const quand = Number(git('log', '-1', '--format=%ct', '--', verrou) ?? 0) * 1000;
+    let installe = 0;
+    try { installe = statSync(join(RACINE, dossier)).mtimeMs; } catch { /* absent */ }
+    if (quand > installe) return `\`${verrou}\` a changé depuis la dernière installation (\`${dossier}\` ${installe ? 'plus ancien' : 'absent'}) : installer (\`${commande}\`), puis rappeler le moteur — rouge d'environnement, pas un échec de la session`;
+  }
+  return null;
 }
 
 /** `pull --rebase --autostash` puis `push`. Rend `null` (poussé) ou la `question` à rendre : conflit → `rebase
@@ -3281,19 +3373,27 @@ function pousser() {
   // se récupèrent par une fusion, jamais par un rebase : rebaser les commits locaux sur la clôture périmerait leur
   // preuve N0 non poussée (sonde P22/S2 M5 : rebase → « périmée », fusion → valide). `--ff` : un `pull.ff=only`
   // du poste ne doit pas refuser la fusion. Fetch best-effort : en échec, le `pull` dira pourquoi.
+  // Amont déjà contenu dans HEAD : rien à récupérer, push direct. Un `pull --rebase` y aplatissait les fusions
+  // de collecte et rejouait les conflits qu'elles avaient réglés (nova-os P25/S4 2026-11-26, atelier-cao P3/S10
+  // 2026-12-16). Des fusions SORTANTES (collecte d'une vague parallèle) se récupèrent aussi par fusion : rebasées,
+  // elles rejoueraient leurs conflits et périmeraient les preuves N0 de leurs sessions.
   let parFusion = false;
+  let rienARecuperer = false;
   if (!brancheDePlan) {
     try { gitStrict(['fetch', '--quiet'], DELAI_RESEAU_MS); } catch (e) { if (!(e instanceof EchecEcriture)) throw e; }
-    parFusion = Number(git('rev-list', '--merges', '--count', 'HEAD..@{upstream}') ?? 0) > 0;
+    const entrants = git('rev-list', '--count', 'HEAD..@{upstream}');
+    rienARecuperer = entrants !== null && Number(entrants) === 0;
+    parFusion = Number(git('rev-list', '--merges', '--count', 'HEAD..@{upstream}') ?? 0) > 0 ||
+      Number(git('rev-list', '--merges', '--count', '@{upstream}..HEAD') ?? 0) > 0;
   }
-  recuperation = parFusion ? 'pull --no-rebase' : 'pull --rebase';
+  recuperation = rienARecuperer ? 'rien à récupérer' : parFusion ? 'pull --no-rebase' : 'pull --rebase';
   // Branche de plan : rien à récupérer tant que `origin/plan/P<n>` est contenue dans HEAD — un `pull --rebase` y
   // aplatirait la fusion de clôture (`Fusion main dans plan/P<n>`, P22/S5) : git ne tient pour « à jour » qu'un
   // historique linéaire. Sinon `--rebase=merges`, qui garde les fusions.
   const distanteDePlan = brancheDePlan ? `refs/remotes/origin/${brancheDePlan}` : null;
   const recuperer = brancheDePlan
     ? (refExiste(distanteDePlan) && !estContenu(distanteDePlan, 'HEAD') ? ['pull', '--rebase=merges', '--autostash', 'origin', brancheDePlan] : null)
-    : parFusion ? ['pull', '--no-rebase', '--ff', '--autostash', '--no-edit'] : ['pull', '--rebase', '--autostash'];
+    : rienARecuperer ? null : parFusion ? ['pull', '--no-rebase', '--ff', '--autostash', '--no-edit'] : ['pull', '--rebase', '--autostash'];
   try {
     if (recuperer) gitStrict(recuperer, DELAI_RESEAU_MS);
   } catch (e) {
@@ -3776,14 +3876,14 @@ function lirePlansEnCours() {
 }
 
 /** `.git/info/exclude` (dossier Git commun : vaut pour les copies) porte le registre — best-effort, idempotent. */
-function exclureRegistre() {
+function exclureRegistre(rel = FICHIER_PLANS_REL) {
   const exclude = git('rev-parse', '--path-format=absolute', '--git-path', 'info/exclude');
   if (!exclude) return;
   try {
     const texte = existsSync(exclude) ? readFileSync(exclude, 'utf8') : '';
-    if (texte.split(/\r?\n/).some((l) => l.trim() === `/${FICHIER_PLANS_REL}`)) return;
+    if (texte.split(/\r?\n/).some((l) => l.trim() === `/${rel}`)) return;
     mkdirSync(dirname(exclude), { recursive: true });
-    appendFileSync(exclude, `${texte && !texte.endsWith('\n') ? '\n' : ''}/${FICHIER_PLANS_REL}\n`);
+    appendFileSync(exclude, `${texte && !texte.endsWith('\n') ? '\n' : ''}/${rel}\n`);
   } catch { /* best-effort : l'exclusion manque, l'arbre montrera le fichier */ }
 }
 
@@ -4070,7 +4170,7 @@ function suiviCommun() {
 /** La consigne du suivi reporté : pour l'annonce de `lancer` (`sessions`), ou pour le prompt d'une session de vague
  * parallèle — qui, elle, ne coche pas l'index (le moteur le fait à la collecte) : la phrase sur l'index n'y est pas. */
 function consigneSuiviReporte(motif, { sessions = false } = {}) {
-  const fichiers = '`TASKS.md`, ni `STATUS.md`, ni `VALIDATION.md`, ni `PROJECT_BRIEF.md`, ni version, ni `CHANGELOG.md`';
+  const fichiers = '`TASKS.md`, ni `STATUS.md`, ni `VALIDATION.md`, ni `ROADMAP.md`, ni `PROJECT_BRIEF.md`, ni version, ni `CHANGELOG.md`';
   return sessions
     ? `Suivi commun reporté (${motif}) : les sessions n'écrivent ni ${fichiers} — ils s'écrivent à la clôture du plan ; l'index du plan et chaque \`S<k>.md\` s'écrivent normalement.`
     : `Suivi commun reporté (${motif}) : n'écris ni ${fichiers} — ils s'écrivent à la clôture du plan.`;

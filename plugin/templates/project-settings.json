@@ -101,6 +101,7 @@
       "Bash(git fetch:*)",
       "Bash(git pull:*)",
       "Bash(git pull --rebase:*)",
+      "Bash(git merge --ff-only:*)",
       "Bash(git push:*)",
       "Bash(git add:*)",
       "Bash(git commit:*)",

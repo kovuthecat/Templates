@@ -20,6 +20,7 @@
   commit de tâche (invalide la preuve N0) ; l'orchestrateur invente un identifiant d'agent pour `SendMessage` ;
   écart entre le protocole documenté (réponse committée) et le comportement observé de l'orchestrateur Haiku
 - [ ] P14 d'EBM-MSP v2 : seul plan ouvert encore marqué `pastille` (voir `plugin/MIGRATION.md`, 0.67.0)
+- [ ] `/cadrer` — gestes irréversibles prévus par un plan et refusés par le mode auto, gestes plus longs qu'une commande (G12-G13 de `docs/incidents/2026-12-19-synthese.md`) · modèle: Opus, effort: high
 
 ## Suites du plan P21 — à faire par l'utilisateur (`plans/P21/index.md`)
 - [ ] Rapatriement fait le 2026-11-25 (15 projets dont MYO, sauvegardes supprimées) ; `.gitdirs` garde Outil-HE, Outils, PSA uploader (aucun dossier projet trouvé) : à trier. `rapatrier-git.mjs` refuse à tort EBM-MSPv2-chutes-life (simple worktree lié de EBM-MSPv2) et ne répare pas les worktrees liés (`git worktree repair`) : à corriger

@@ -42,7 +42,11 @@ Qui committe/pousse, et quand : `WORKFLOW.md` §4b (domicile). Où vit le statut
    bilan.
 4. **Commit de la tâche** (§4b). Staging explicite (jamais `-A`, `-a`,
    `commit -a`), `S<k>.md` inclus, repère `Plan: P<n>/S<k>/T<m>` en dernière ligne. Une tâche sans
-   fichier de code committe quand même son `S<k>.md`.
+   fichier de code committe quand même son `S<k>.md`. **Chaque tâche a son repère**, sinon le moteur
+   relance la session : une tâche réglée dans le commit d'une autre y ajoute sa propre ligne `Plan:`
+   (une ligne par tâche) ; une tâche **sans objet** (condition fausse) se clôt par un commit à son
+   repère — `S<k>.md` qui dit pourquoi, ou `--allow-empty` (ETP interactif, atelier-cao, décembre 2026).
+   Un commit qui ne porte que `.echec.md` ou `.question.md` ne compte pas comme tâche faite.
 5. **Rapport court** dans la conversation : le même contenu que le bilan, en trois lignes.
 6. **Skill projet ?** Une procédure dictée ou déroulée ≥2 fois → proposer `.claude/skills/<nom>/`
    (jamais silencieusement). Un contrôle manuel revenu ≥2 fois → proposer `verif-<chose>` (point 1).

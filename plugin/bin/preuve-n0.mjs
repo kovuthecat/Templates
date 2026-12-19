@@ -7,8 +7,14 @@ import { join } from 'node:path';
 
 // `.claude/journal-modeles.jsonl` : écrit par le hook PostModelSwitch du workflow lui-même, jamais
 // commité ; compté, il périmait toute preuve au commit (`valider-n0` en boucle, P12 2026-10-05).
+// `.claude/worktrees/` (copies des sessions d'une vague, chacune un dépôt) et les registres du moteur
+// (`.claude/vague-en-cours.json`, `.claude/plan-en-cours.json`, `.claude/vague/`) : non suivis, jamais commités ;
+// comptés, ils rendaient l'empreinte impossible (« entrée non prise en charge ») ou périmaient la preuve tant
+// qu'une session de la vague tournait (nova-os, EBM-MSPv2, atelier-crochet, atelier-cao, 2026-11-26 → 12-18).
 const suivi = (p) => p.startsWith('plans/') || p.startsWith('.claude/n0/') ||
-  /^(STATUS|TASKS|DECISIONS|CHANGELOG)\.md$/.test(p) ||
+  p.startsWith('.claude/worktrees/') || p.startsWith('.claude/vague/') ||
+  p === '.claude/vague-en-cours.json' || p === '.claude/plan-en-cours.json' ||
+  /^(STATUS|TASKS|DECISIONS|CHANGELOG|ROADMAP)\.md$/.test(p) ||
   p === '.claude/journal-modeles.jsonl';
 const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['pipe', 'pipe', 'pipe'], maxBuffer: 50 * 1024 * 1024 });
 const sha = (s) => createHash('sha256').update(s).digest('hex');

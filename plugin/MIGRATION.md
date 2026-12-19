@@ -1,5 +1,21 @@
 # MIGRATION.md — remplacé par la skill `/migrer-projet`
 
+## Vers 0.72.0
+
+Synchroniser via `/maj-workflow`, puis lire ce qui suit.
+
+- **Feuille de route** : rien à faire tout de suite. Au premier `/cadrer` ou `/nouveau-plan`, la section
+  « Roadmap / jalons » de `PROJECT_BRIEF.md` est **déplacée** dans un nouveau `ROADMAP.md` (gabarit
+  `.claude/workflow/templates/ROADMAP.md`), sans réécriture ; ensuite chaque cadrage, chaque plan et chaque
+  clôture la met à jour. Un projet qui avait déjà un `ROADMAP.md` à lui le garde : le geste l'aligne sur le
+  gabarit (états `à cadrer` / `cadré` / `planifié → P<n>` / `[x] livré`) sans en perdre de ligne.
+- **Allow** : ajouter `"Bash(git merge --ff-only:*)"` à `permissions.allow` de `.claude/settings.json` (une
+  session de vague parallèle s'en sert pour se recaler sur la branche du plan). `/maj-workflow` le signale.
+- **Vagues parallèles** : une vague dont une fiche déclare `Environnement :` autre que `indifférent`
+  (navigateur, copie principale) tourne désormais en série. Rien à changer dans les plans écrits.
+- **`.gitignore`** : la ligne `.claude/vague-en-cours.json` ajoutée à la main après les incidents de
+  novembre peut rester ; le moteur l'exclut aussi lui-même (`.git/info/exclude`).
+
 ## Vers 0.71.0
 
 Synchroniser via `/maj-workflow`, puis lire ce qui suit.

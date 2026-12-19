@@ -36,8 +36,9 @@ C'est l'économie la plus grosse : ne pas ouvrir la session. STOP si la réponse
 - Réponse dans le repo → `explorateur`.
 - **Décision déjà prise** → registre `DECISIONS.md`, puis `docs/decisions/` pour le détail.
   Rejuger une décision close est le gaspillage le plus fréquent, et le plus invisible.
-- **Idée déjà écartée ou reportée** → registre, puis « Version 2 / idées futures » de
-  `PROJECT_BRIEF.md` : une idée reportée se rouvre sur le signal écrit à côté d'elle, pas sur l'envie.
+- **Idée déjà écartée ou reportée** → registre, puis « Idées reportées » de `ROADMAP.md` (projet
+  ancien : « Version 2 / idées futures » du brief) : une idée reportée se rouvre sur le signal écrit
+  à côté d'elle, pas sur l'envie.
 - Choix d'un mécanisme Claude Code → `/choisir-mecanisme`.
 - Question pointue sur Claude Code lui-même → agent `claude-code-guide`.
 
@@ -121,7 +122,7 @@ froid, pas celui d'un sous-agent.
 | **Décision structurante** | un arbitrage qui contraindra le code plus tard | `docs/decisions/<date>-<sujet>.md` + une ligne dans le registre `DECISIONS.md` |
 | **Chantier à mener** | il y a du travail à découper | la décision d'abord, puis `/nouveau-plan` |
 | **Rien à faire** | la question tombe, le sujet attend, ou l'idée est écartée | une ligne dans le registre, et on s'arrête — c'est ce qui empêche de la rejuger |
-| **Idée reportée** | l'idée tient, mais pas maintenant | une ligne dans « Version 2 / idées futures » de `PROJECT_BRIEF.md`, avec le **signal qui la rouvrira** — pas le registre, réservé au transverse |
+| **Idée reportée** | l'idée tient, mais pas maintenant | une ligne dans « Idées reportées » de `ROADMAP.md`, avec le **signal qui la rouvrira** — pas le registre, réservé au transverse |
 | **Preuve à faire** | la question ne se tranche pas en lecture : la réponse n'existe qu'à l'exécution | une section `## Protocole de preuve` (`references/protocole-de-preuve.md`) dans `docs/decisions/<date>-<sujet>.md` + une ligne dans le registre — pas d'arbitrage tranché, `/nouveau-plan` y relit le protocole |
 
 Toute issue qui écrit un `docs/decisions/` y met la ligne `Brief :` ; si elle n'est pas `inchangé`,
@@ -130,6 +131,16 @@ la section nommée de `PROJECT_BRIEF.md` est réécrite **dans le même commit**
 Même règle pour la ligne `Règles :` (`inchangées` | `<règle> : <changement>`) : si elle annonce un
 changement, `CLAUDE.md` § Règles spécifiques est réécrit **dans le même commit**, au format d'une
 règle par ligne (règle — motif — levée).
+
+**La feuille de route suit l'issue, dans le même commit** (`ROADMAP.md`, ligne « Dernière mise à
+jour » datée, geste `cadrer`) : décision structurante ou chantier → l'item visé passe à
+`cadré → docs/decisions/<fichier>.md`, ajouté sous son jalon s'il n'y était pas ; idée reportée → une
+ligne sous « Idées reportées » avec son signal ; rien à faire sur une idée de la feuille → l'item est
+retiré (le registre garde pourquoi) ; preuve à faire → l'item reste `à cadrer`, suivi de
+`(preuve → docs/decisions/<fichier>.md)`. L'utilisateur y lit ce que le cadrage a changé au
+projet sans ouvrir la décision. **Projet sans `ROADMAP.md`** (antérieur au fichier) : le créer à ce
+geste depuis `.claude/workflow/templates/ROADMAP.md`, en y **déplaçant** la section « Roadmap /
+jalons » du brief (retirée du brief dans le même commit), sans en réécrire le contenu.
 
 Une session de réflexion qui ne produit aucun écrit n'a pas eu lieu : elle sera refaite.
 
@@ -141,8 +152,8 @@ satisfaisante, deuxième plan tué sur la même zone, critère de succès instab
 `references/protocole-de-preuve.md` avant de l'écrire.
 
 **Committer et pousser l'écrit avant de rendre la main** — staging explicite du `docs/decisions/` et
-de la ligne de registre, plus `PROJECT_BRIEF.md` quand la ligne `Brief :` l'a touché ou qu'une idée
-y est reportée, plus `CLAUDE.md` quand la ligne `Règles :` l'a touché, puis `git push`
+de la ligne de registre, plus `ROADMAP.md` (toujours), plus `PROJECT_BRIEF.md` quand la ligne
+`Brief :` l'a touché, plus `CLAUDE.md` quand la ligne `Règles :` l'a touché, puis `git push`
 sur `main` (`WORKFLOW.md` §4b), session cloud comprise. Une
 décision qui n'existe que sur ce poste ne sera pas lue par la session de plan qui devait s'en servir,
 et c'est elle qu'on refera. Le cadrage est une unité de travail : il se clôt poussé.
@@ -158,7 +169,7 @@ restantes, typées, avec qui les résout.
 
 - **Aucune modification de code ni de fichier de contexte pendant l'investigation** — Plan Mode
   (Shift+Tab) dès le début, à quitter avant l'Étape 5, qui écrit seulement `docs/decisions/…`, la
-  ligne de `DECISIONS.md` et le brief si la ligne `Brief :` l'exige, et `CLAUDE.md` si la ligne `Règles :` l'exige.
+  ligne de `DECISIONS.md`, `ROADMAP.md`, le brief si la ligne `Brief :` l'exige, et `CLAUDE.md` si la ligne `Règles :` l'exige.
 - **Aucune exploration en direct** dès que ça dépasse un fichier : c'est le travail d'`explorateur`.
 - **Aucun enchaînement de `/nouveau-plan` dans la même conversation — contrainte d'outillage**
   (`WORKFLOW.md` §9c), pas un point d'arrêt de conception : rien ne peut démarrer une session à

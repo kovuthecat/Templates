@@ -62,7 +62,8 @@ preuve encore valide **ne se réinvestigue pas** ; seules les `OPEN` et les preu
 reprendre ici. Une `OPEN` de type `décision` → question à l'utilisateur, pas de plan.
 
 1. **Flux** : chemin complet du problème/feature, où il commence et se termine.
-2. **Fichiers probables** sans tout ouvrir : `PROJECT_MAP.md`, `ARCHITECTURE.md`, registre `DECISIONS.md` d'abord.
+2. **Fichiers probables** sans tout ouvrir : `PROJECT_MAP.md`, `ARCHITECTURE.md`, registre `DECISIONS.md` d'abord ;
+   `ROADMAP.md` dit quel item le plan fait avancer (Étape 6 le passera à `planifié`).
 3. **Rôle** de chaque fichier clé : pourquoi il est pertinent.
 4. **Dépendances directes** utiles.
    - **4bis — Existant** : pour toute inconnue technique restante (mécanisme non trivial,
@@ -257,8 +258,15 @@ extension, les seules tâches ajoutées). L'avancement se lit dans l'`index.md`.
 
 ## Étape 6 — Committer et pousser le plan
 
-Staging explicite du dossier `plans/P<n>/` et de `TASKS.md` (plus `design/maquettes/` et `DESIGN_SPEC.md`
-si l'Étape 1ter a tourné), un commit
+**Feuille de route d'abord** : dans `ROADMAP.md`, chaque item que le plan couvre passe à
+`planifié → P<n>` (ajouté sous son jalon s'il n'y figurait pas : un plan qui ne fait avancer aucun item
+le dit en une ligne de l'objectif d'ensemble), ligne « Dernière mise à jour » datée, geste
+`nouveau-plan P<n>`. Projet sans `ROADMAP.md` : le créer ici comme le dit `/cadrer` Étape 5 (section
+« Roadmap / jalons » du brief déplacée, pas réécrite). En mode extension, seuls les items ajoutés.
+
+Staging explicite du dossier `plans/P<n>/`, de `TASKS.md` et de `ROADMAP.md` (plus `PROJECT_BRIEF.md` si
+la feuille de route vient d'en être déplacée, `design/maquettes/` et `DESIGN_SPEC.md` si l'Étape 1ter a
+tourné), un commit
 (`plan(P<n>): <objectif en une ligne>`), puis **`git push` sur `main`**, cloud compris (`WORKFLOW.md`
 §4b) : chaque session part d'une conversation neuve, souvent d'une autre machine — un `index.md` resté
 local n'y existe pas. Le plan se rédige et se pousse **sur `main`, depuis le dossier principal**, jamais

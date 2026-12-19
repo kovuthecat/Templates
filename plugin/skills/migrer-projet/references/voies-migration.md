@@ -95,6 +95,7 @@ Câblage d'abord (mécanique, sans risque), contenu ensuite (du jugement).
    | Fichier | Source du contenu |
    | --- | --- |
    | `PROJECT_BRIEF.md` | questions 1-2 de l'interview |
+   | `ROADMAP.md` | un `ROADMAP.md` ou une roadmap déjà là (brief, `SPEC.md`) **déplacés** au format du gabarit, sans réécrire leur contenu ; sinon question 1 (vision) et 4 (ce qui reste), items `à cadrer` |
    | `PROJECT_MAP.md` | **inventaire de la Phase A** — dérivé, pas demandé |
    | `ARCHITECTURE.md` | stack et découpage **constatés** ; ce qui est en place, pas la cible |
    | `STATUS.md` | question 3 — photo stricte de l'état, sans historique |

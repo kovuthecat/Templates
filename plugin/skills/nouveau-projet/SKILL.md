@@ -6,8 +6,8 @@ disable-model-invocation: true
 
 # Nouveau projet — interview de cadrage
 
-À dérouler **avec Opus**, dans le repo du futur projet. Sortie : `PROJECT_BRIEF.md` rempli +
-fichiers de contexte instanciés + premier commit. Cette skill ne cadre pas de plan
+À dérouler **avec Opus**, dans le repo du futur projet. Sortie : `PROJECT_BRIEF.md` et `ROADMAP.md`
+remplis + fichiers de contexte instanciés + premier commit. Cette skill ne cadre pas de plan
 (`/nouveau-plan` s'en charge) et ne dessine pas de maquette.
 
 ## Comment cette skill est arrivée dans un repo vide
@@ -42,9 +42,11 @@ de passer à la suivante — l'utilisateur doit pouvoir corriger avant que ça s
 3. **Usage & déploiement** — perso ou pas, usage local ou pas, déploiement prévu ou pas, d'autres
    utilisateurs que la personne qui développe ou pas (4 oui/non → section « Usage prévu » du brief).
 4. **Fonctionnalités MVP** — 3 à 7, formulées en verbes ; pour chacune : indispensable au jour 1 ?
+   (→ brief « Fonctionnalités MVP », et une ligne `à cadrer` chacune sous `## MVP` de `ROADMAP.md`.)
 5. **Hors-périmètre explicite** — ce qu'on refuse de faire au MVP, au moins 3 items.
-6. **Vision & idées futures** — au-delà du MVP, la direction générale si tout se passe bien ; idées
-   de v2 notées mais jamais promises.
+6. **Vision & jalons** — au-delà du MVP, la direction générale si tout se passe bien ; ce qui fera
+   la version 1 ; idées de plus tard notées mais jamais promises, chacune avec le signal qui la
+   rouvrirait. (→ `ROADMAP.md` : Vision, Version 1, Idées reportées.)
 7. **Plateformes cibles** — desktop / mobile / PWA (conditionne les contraintes UI). (→
    `DESIGN_SPEC.md` si le projet a une UI, sinon `ARCHITECTURE.md`.)
 8. **Contraintes** — offline, accessibilité, ton visuel, perf. Un nombre, un seuil ou une liste
@@ -125,7 +127,7 @@ pour un chiffre). L'utilisateur répond pour chacune : **garder, assouplir ou re
    > orchestrées ont été bloquées faute de `pytest`, de `git push` ou de `n0.mjs` dans l'allow.
    > La dérivation est faite **une fois** (étape 4) et sert aussi à `CLAUDE.md` et `n0.json`.
 
-3. Copier depuis `.claude/workflow/templates/` : `PROJECT_BRIEF.md`, `ARCHITECTURE.md`,
+3. Copier depuis `.claude/workflow/templates/` : `PROJECT_BRIEF.md`, `ROADMAP.md`, `ARCHITECTURE.md`,
    `DECISIONS.md`, `PROJECT_MAP.md`, `STATUS.md`, `TASKS.md`, `VALIDATION.md`, `CLAUDE.md`
    (squelette) — et, si la réponse à la question 13 est « oui, il y a une UI », `DESIGN_SPEC.md`.
 
@@ -159,6 +161,11 @@ pour un chiffre). L'utilisateur répond pour chacune : **garder, assouplir ou re
 
 7. Remplir `PROJECT_BRIEF.md` avec les réponses de l'interview (chaque section a une question
    source en Phase A — aucune section ne doit rester à instancier sans réponse).
+7b. **Créer la feuille de route** : remplir `ROADMAP.md` — Vision (question 6), un item par
+   fonctionnalité MVP (question 4), Version 1 et Idées reportées (question 6) — chaque item à l'état
+   `à cadrer`, la ligne « Dernière mise à jour » datée du jour, geste `nouveau-projet`. Elle sera
+   tenue à jour à la fin de chaque `/cadrer`, de chaque `/nouveau-plan` et de chaque clôture de
+   plan : c'est là que l'utilisateur voit où en est le projet, sans lire les plans.
 8. Supprimer les sections de template non pertinentes pour ce projet précis (une section vide est
    du bruit payé à chaque lecture — ne pas la laisser vide, la retirer).
 9. `git init` (s'il n'a pas eu lieu avant l'amorçage). **Dépôt sous un dossier synchronisé ?**
@@ -170,7 +177,7 @@ pour un chiffre). L'utilisateur répond pour chacune : **garder, assouplir ou re
    rester : `touch .git/info/synchro-exclue`. Puis premier commit, staging explicite,
    message exact : `chore: instanciation projet depuis Templates`. Le commit inclut `.claude/`
    (workflow vendoré, `settings.json`, **`n0.json`**) et les fichiers de contexte, `CLAUDE.md`
-   compris — c'est ce qui rend le workflow disponible à quiconque clone, dans tous les
+   et `ROADMAP.md` compris — c'est ce qui rend le workflow disponible à quiconque clone, dans tous les
    environnements.
 
 ## Phase D — Étapes suivantes
@@ -178,8 +185,8 @@ pour un chiffre). L'utilisateur répond pour chacune : **garder, assouplir ou re
 1. Rédiger `ARCHITECTURE.md` (avec Opus) — annoncer, ne pas exécuter ici.
 2. Si UI : `DESIGN_SPEC.md` + maquette via l'outil Artifact (type Design, ou page HTML publiée), écran par écran — annoncer, ne pas
    exécuter ici.
-3. Dérouler `/nouveau-plan` pour cadrer le premier plan (`P1`) à partir du brief, de l'architecture
-   et de la maquette — annoncer, ne pas exécuter ici.
+3. Dérouler `/nouveau-plan` pour cadrer le premier plan (`P1`) à partir du brief, de la feuille de
+   route, de l'architecture et de la maquette — annoncer, ne pas exécuter ici.
 4. Consigne pour le premier plan : la session de scaffold de P1 porte en Validation le
    typecheck `--listFiles` non nul (piège scaffold Vite/TS — cf. `CLAUDE.md` § Commandes) et un
    `.claude/n0.json` aligné sur `CLAUDE.md` § Commandes — annoncer, ne pas exécuter ici.

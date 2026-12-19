@@ -33,6 +33,11 @@ charger par `ToolSearch` avant de conclure qu'ils manquent.
 Si le bandeau de la session indique `Environnement : Desktop` et que les outils sont absents, la
 session a été lancée au mauvais endroit : signale-le au bilan, poursuis en mode B.
 
+**En copie isolée** (dossier `.claude/worktrees/…`) : `preview_start` lit le `launch.json` de la copie
+principale et sert **son** code, pas celui de la copie (nova-os, 4 cas, 2026-11-27 → 12-04). Avant de juger
+un écran, vérifier que la page sert le code de la session (`fetch` d'un fichier qu'elle a modifié, la ligne
+ajoutée y figure) ; sinon mode B, ligne « `N1 S<k> : à faire — <écran>` » — jamais un N1 joué sur l'ancien écran.
+
 **En sous-agent orchestré, `navigate` vers `localhost` peut être refusé** (« navigation to … was
 denied or failed » — constaté deux fois le 2026-09-10/11, cause non documentée) alors que
 `preview_start` ouvre l'onglet sans problème. **Avant de conclure au refus**, vérifier que le

@@ -25,7 +25,7 @@ const avertissements = [];
 const compatibilite = [];
 
 // Fichiers de suivi communs : reportés à la clôture de chaque plan, ils ne comptent pas comme recoupement.
-const FICHIERS_DE_SUIVI = new Set(['TASKS.md', 'STATUS.md', 'VALIDATION.md', 'CHANGELOG.md', 'plugin.json', 'marketplace.json', 'package.json']);
+const FICHIERS_DE_SUIVI = new Set(['TASKS.md', 'STATUS.md', 'VALIDATION.md', 'ROADMAP.md', 'CHANGELOG.md', 'plugin.json', 'marketplace.json', 'package.json']);
 const estSuivi = (chemin) => FICHIERS_DE_SUIVI.has(chemin.split('/').pop());
 
 // Index d'un autre plan : sur sa branche `plan/P<x>` quand elle existe (le plan qui tourne en copie y a son

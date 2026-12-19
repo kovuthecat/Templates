@@ -49,22 +49,5 @@ source, ne pas les recopier ici.
 
 ---
 
-## Roadmap / jalons
-
-> Vision et jalons durables. Le backlog opérationnel (tâches datées, modèle/effort) vit dans `TASKS.md`.
-
-### Vision
-
-Décrire la direction générale du projet.
-
-### MVP
-
-- [ ]
-
-### Version 1
-
-- [ ]
-
-### Version 2 / idées futures
-
-- [ ]
+La vision, les jalons (MVP, version 1) et les idées reportées vivent dans `ROADMAP.md`, tenue à jour
+à chaque cadrage, chaque nouveau plan et chaque clôture de plan : ne pas les recopier ici.

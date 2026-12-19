@@ -36,8 +36,11 @@ vaut validation d'un prérequis bloqué. Un `Bloquant : 0` sans backlog ne se ve
 Une session qui a produit du code sans laisser de `.revue.md` n'a pas eu de revue : le dire dans le
 rapport de clôture, jamais le lire comme « rien à signaler ». **Aucun `[x]!` ne survit à la clôture.**
 
-**6. Ranger le reste du contexte** : passer à `[x]` les items `### MVP` / `### Version 1` de
-`PROJECT_BRIEF.md` que le plan a livrés, et rien d'autre du brief ; lignes purgées de `TASKS.md` ;
+**6. Ranger le reste du contexte** : dans `ROADMAP.md`, chaque item `planifié → P<n>` que le plan a
+livré passe à `[x] livré P<n> (YYYY-MM-DD)`, un item non livré redevient `à cadrer` avec la raison en
+cinq mots, un jalon tout livré se replie en une ligne, et la ligne « Dernière mise à jour » prend la date
+et le geste `clôture P<n>` (projet sans `ROADMAP.md` : cocher les items `### MVP` / `### Version 1` du
+brief, et rien d'autre du brief) ; lignes purgées de `TASKS.md` ;
 `STATUS.md` à jour ; points N2 des `S<k>.md` reversés dans `VALIDATION.md`, uniquement ce qui reste
 EN ATTENTE.
 
@@ -48,7 +51,7 @@ Le moteur fait la mécanique (`--appliquer`, action `cloturer`) ; dans l'ordre, 
 1. `git fetch`, puis fusionner `origin/main` dans `plan/P<n>` (`merge --no-ff`, jamais de rebase). Conflit →
    `merge --abort`, question `fusion-cloture`, rien n'est résolu seul.
 2. N0 complet (sans `--session`) sur le résultat. Rouge → question `n0-apres-fusion`, rien vers `main`.
-3. Suivi commun, ici et seulement ici : points 4 et 6 ci-dessus (`TASKS.md`, `STATUS.md`, `VALIDATION.md`, brief ;
+3. Suivi commun, ici et seulement ici : points 4 et 6 ci-dessus (`TASKS.md`, `STATUS.md`, `VALIDATION.md`, `ROADMAP.md` ;
    dépôt source : version et `CHANGELOG.md`, §8b), committés.
 4. `--cloture-faite` : `Clos :` puis double push, `plan/P<n>` **et** `main` (`push --atomic`) ; `main` a bougé →
    fusion, N0 et push repris, puis question `main-en-mouvement`.
